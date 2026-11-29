@@ -6,7 +6,9 @@ export function getDatabasePath(): string {
 }
 
 export function getMigrationsPath(): string {
-  return process.env.DICTOL_MIGRATIONS_PATH ?? join(app.getAppPath(), 'drizzle')
+  return (
+    process.env.DICTOL_MIGRATIONS_PATH ?? join(app.getAppPath(), 'resources', 'db', 'migrations')
+  )
 }
 
 export function getSqliteSimpleExtensionPath(): string {

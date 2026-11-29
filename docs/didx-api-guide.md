@@ -238,9 +238,11 @@ import { initDrizzleDB } from '../src/main/db/drizzle'
 const databasePath = '/absolute/path/test-data/dictol.sqlite'
 const indexRoot = '/absolute/path/test-data/indexes'
 const mdxPath = '/absolute/path/dictionary.mdx'
+const migrationsPath = '/absolute/path/Dictol/resources/db/migrations'
+const simpleExtensionPath = '/absolute/path/Dictol/native/sqlite-simple/prebuilds/darwin-arm64/libsimple'
 
-// 应用初始化时执行迁移；父目录需事先存在。
-const initialized = initDrizzleDB(databasePath, '/absolute/path/Dictol/drizzle')
+// 数据库父目录需事先存在；SQLite 扩展路径需按运行平台和架构调整。
+const initialized = initDrizzleDB(databasePath, migrationsPath, simpleExtensionPath)
 
 // 服务复用连接；调用方在所有任务完成后负责关闭。
 try {
