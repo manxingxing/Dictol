@@ -30,7 +30,6 @@ export type SelectionTranslationShortcutResult = {
 }
 
 export type ScreenshotTranslationStatus = {
-  supported: boolean
   shortcut: string
   registered: boolean
 }

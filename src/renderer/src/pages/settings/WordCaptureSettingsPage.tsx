@@ -417,50 +417,46 @@ export function WordCaptureSettingsPage(): React.JSX.Element {
                   {openingInputMonitoringSettings ? '正在打开…' : '打开输入监控设置'}
                 </Button>
               </div>
-              {captureStatus.ocrSupported && (
-                <div className="flex items-start justify-between gap-6 border-t border-border px-4 py-4">
-                  <div className="flex min-w-0 gap-3">
-                    {captureStatus.screenCapturePermission === 'granted' ? (
-                      <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-primary" />
-                    ) : (
-                      <ShieldAlert className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-                    )}
-                    <div>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <p className="text-sm font-medium">屏幕录制</p>
-                        <span className="text-xs text-muted-foreground">
-                          {captureStatus.screenCapturePermission === 'granted'
-                            ? '已开启'
-                            : '未开启'}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                        用于识别图片或者视频中的文字和位置
-                      </p>
-                      {screenCaptureSettingsError && (
-                        <p className="mt-2 text-xs text-destructive" role="alert">
-                          {screenCaptureSettingsError}
-                        </p>
-                      )}
+              <div className="flex items-start justify-between gap-6 border-t border-border px-4 py-4">
+                <div className="flex min-w-0 gap-3">
+                  {captureStatus.screenCapturePermission === 'granted' ? (
+                    <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-primary" />
+                  ) : (
+                    <ShieldAlert className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+                  )}
+                  <div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <p className="text-sm font-medium">屏幕录制</p>
+                      <span className="text-xs text-muted-foreground">
+                        {captureStatus.screenCapturePermission === 'granted' ? '已开启' : '未开启'}
+                      </span>
                     </div>
+                    <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                      用于识别图片或者视频中的文字和位置
+                    </p>
+                    {screenCaptureSettingsError && (
+                      <p className="mt-2 text-xs text-destructive" role="alert">
+                        {screenCaptureSettingsError}
+                      </p>
+                    )}
                   </div>
-                  <Button
-                    className="shrink-0"
-                    onClick={() => {
-                      setScreenCaptureSettingsError(null)
-                      void window.dictol.wordCapture.openScreenCaptureSettings().then((result) => {
-                        if (!result?.ok) {
-                          setScreenCaptureSettingsError(result?.error ?? '无法打开屏幕录制设置。')
-                        }
-                      })
-                    }}
-                    size="sm"
-                    variant="outline"
-                  >
-                    打开屏幕录制设置
-                  </Button>
                 </div>
-              )}
+                <Button
+                  className="shrink-0"
+                  onClick={() => {
+                    setScreenCaptureSettingsError(null)
+                    void window.dictol.wordCapture.openScreenCaptureSettings().then((result) => {
+                      if (!result?.ok) {
+                        setScreenCaptureSettingsError(result?.error ?? '无法打开屏幕录制设置。')
+                      }
+                    })
+                  }}
+                  size="sm"
+                  variant="outline"
+                >
+                  打开屏幕录制设置
+                </Button>
+              </div>
             </div>
           )}
         </div>

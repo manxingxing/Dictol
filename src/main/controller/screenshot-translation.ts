@@ -10,7 +10,6 @@ import type {
   ScreenshotTranslationStatus
 } from '../../shared/translation'
 import { SCREENSHOT_TRANSLATION_SHORTCUT } from '../../shared/shortcuts'
-import { OCR_SUPPORTED } from '../../shared/ocr'
 import { BaseController } from './base-controller'
 
 export class ScreenshotTranslationController extends BaseController {
@@ -28,7 +27,6 @@ export class ScreenshotTranslationController extends BaseController {
   private status(): ScreenshotTranslationStatus {
     const config = this.runtime.appConfig.load()
     return {
-      supported: OCR_SUPPORTED,
       shortcut: config.shortcuts.screenshotTranslation,
       registered: this.runtime.shortcutRegister.isRegistered(SCREENSHOT_TRANSLATION_SHORTCUT)
     }
@@ -42,7 +40,7 @@ export class ScreenshotTranslationController extends BaseController {
     shortcut: unknown
   ): ScreenshotTranslationSettingResult | null => {
     if (!this.acceptsSender(event.sender)) return null
-    if (!OCR_SUPPORTED || typeof shortcut !== 'string' || shortcut.length > 64)
+    if (typeof shortcut !== 'string' || shortcut.length > 64)
       return { ok: false, status: this.status(), error: '无效的截图翻译快捷键。' }
     const normalized = shortcut.trim()
     const previous = this.runtime.appConfig.load()

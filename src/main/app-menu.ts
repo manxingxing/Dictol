@@ -1,7 +1,6 @@
 import { app, BrowserWindow, Menu, type MenuItemConstructorOptions } from 'electron'
 
 import type { AppMenuAction } from '../shared/app-menu'
-import { OCR_SUPPORTED } from '../shared/ocr'
 import type { AppRuntime } from './app-runtime'
 import { parseDictionaryEntryUrl } from './dictionary-entry-url'
 
@@ -145,14 +144,10 @@ export function installAppMenu(runtime: AppRuntime): void {
     {
       label: '功能',
       submenu: [
-        ...(OCR_SUPPORTED
-          ? [
-              {
-                label: '截图翻译',
-                click: () => void runtime.actions.screenshotTranslation.toggleSelector()
-              }
-            ]
-          : []),
+        {
+          label: '截图翻译',
+          click: () => void runtime.actions.screenshotTranslation.toggleSelector()
+        },
         {
           label: '翻译剪贴板内容',
           click: () => void runtime.actions.clipboardTranslation.translateFromClipboard()

@@ -76,8 +76,7 @@ async function setup(platform, configPath) {
     { loader: 'ts', format: 'cjs' }
   )
   const { AppRuntime } = compile(runtimeSource.code, {
-    '../shared/shortcuts': exports,
-    '../shared/ocr': { OCR_SUPPORTED: platform !== 'linux' }
+    '../shared/shortcuts': exports
   })
   const runtime = Object.create(AppRuntime.prototype)
   runtime.appConfig = new exports.AppConfigStore(configPath)
@@ -165,25 +164,3 @@ for (const platform of ['win32', 'darwin']) {
     }
   })
 }
-
-test('unsupported platforms do not register hover shortcuts', async () => {
-  const directory = mkdtempSync(path.join(tmpdir(), 'dictol-hover-shortcuts-'))
-  try {
-    const { runtime, handlers, bindings } = await setup(
-      'linux',
-      path.join(directory, 'config.json')
-    )
-    runtime.restartOcrShortcuts()
-    assert.equal(bindings.size, 0)
-    const result = handlers.get('word-capture:set-ocr-shortcut')(
-      { sender: { id: 1 } },
-      'ai',
-      'Alt+Q'
-    )
-    assert.equal(result.ok, false)
-    assert.equal(result.status.ocrSupported, false)
-  } finally {
-    delete globalThis.__hoverShortcutMocks
-    rmSync(directory, { recursive: true, force: true })
-  }
-})

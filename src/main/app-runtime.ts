@@ -26,7 +26,6 @@ import { WindowManager } from './window-manager'
 import { AdBlockService } from './ad-block-service'
 import { DictionaryIndexManager } from './dictionary-index-manager'
 import { DictionarySearchScope } from './dictionary-search-scope'
-import { OCR_SUPPORTED } from '../shared/ocr'
 import type { DictionaryLayout } from '../shared/dictionary-layout'
 import {
   CLIPBOARD_TRANSLATION_SHORTCUT,
@@ -244,8 +243,8 @@ export class AppRuntime {
     this.registerSelectionTranslationShortcut(config)
     this.registerClipboardTranslationShortcut(config)
     // On first launch IPC registers the popup handlers before enabling OCR shortcuts.
-    if (OCR_SUPPORTED && this.initialized) this.registerOcrShortcuts(config)
-    if (OCR_SUPPORTED) this.registerScreenshotTranslationShortcut(config)
+    if (this.initialized) this.registerOcrShortcuts(config)
+    this.registerScreenshotTranslationShortcut(config)
   }
 
   private registerOcrShortcuts(config: AppConfig): void {
@@ -256,14 +255,13 @@ export class AppRuntime {
   private registerOcrShortcut(config: AppConfig, mode: OcrLookupMode): void {
     const command = mode === 'dictionary' ? OCR_DICTIONARY_SHORTCUT : OCR_AI_SHORTCUT
     this.shortcutRegister.unregister(command)
-    if (!OCR_SUPPORTED || !config.shortcuts[command]) return
+    if (!config.shortcuts[command]) return
     this.shortcutRegister.register(command, config.shortcuts[command], {
       handleShortcut: () => this.actions.explanation.lookupUnderCursor(mode)
     })
   }
 
   restartOcrShortcut(mode: OcrLookupMode): void {
-    if (!OCR_SUPPORTED) return
     this.registerOcrShortcut(this.appConfig.load(), mode)
   }
 
@@ -278,7 +276,7 @@ export class AppRuntime {
 
   private registerScreenshotTranslationShortcut(config: AppConfig): void {
     this.shortcutRegister.unregister(SCREENSHOT_TRANSLATION_SHORTCUT)
-    if (!OCR_SUPPORTED || !config.shortcuts.screenshotTranslation) return
+    if (!config.shortcuts.screenshotTranslation) return
     this.shortcutRegister.register(
       SCREENSHOT_TRANSLATION_SHORTCUT,
       config.shortcuts.screenshotTranslation,

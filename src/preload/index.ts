@@ -197,7 +197,6 @@ type WordCaptureStatus = {
   lookupWordOnSelection: boolean
   selectionDictionaryGroupId: string | null
   excludedPrograms: string[]
-  ocrSupported: boolean
   ocrDictionaryShortcut: string
   ocrAiShortcut: string
   ocrDictionaryRegistered: boolean

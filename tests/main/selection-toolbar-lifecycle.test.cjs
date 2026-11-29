@@ -115,8 +115,7 @@ async function setup(platform) {
   }
   const { WordCaptureController } = await loadController('word-capture.ts', platform, {
     electron: { systemPreferences: { isTrustedAccessibilityClient: () => true } },
-    '@dictol/ocr-native': { getPermissionStatus: () => 'granted' },
-    '../../shared/ocr': { OCR_SUPPORTED: true }
+    '@dictol/ocr-native': { getPermissionStatus: () => 'granted' }
   })
   const { SelectionToolbarController } = await loadController('selection-toolbar.ts', platform, {
     electron: {

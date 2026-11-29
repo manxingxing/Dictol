@@ -16,7 +16,6 @@ import {
   OCR_AI_SHORTCUT,
   OCR_DICTIONARY_SHORTCUT
 } from '../../shared/shortcuts'
-import { OCR_SUPPORTED } from '../../shared/ocr'
 import type { AppConfig } from '../app-config'
 import { BaseController } from './base-controller'
 
@@ -29,7 +28,6 @@ export type WordCaptureStatus = {
   lookupWordOnSelection: boolean
   selectionDictionaryGroupId: string | null
   excludedPrograms: string[]
-  ocrSupported: boolean
   ocrDictionaryShortcut: string
   ocrAiShortcut: string
   ocrDictionaryRegistered: boolean
@@ -280,7 +278,6 @@ export class WordCaptureController extends BaseController {
   ): WordCaptureShortcutResult | null => {
     if (!this.acceptsSender(event.sender)) return null
     if (
-      !OCR_SUPPORTED ||
       (mode !== 'dictionary' && mode !== 'ai') ||
       typeof shortcut !== 'string' ||
       shortcut.length > 64
@@ -331,7 +328,6 @@ export class WordCaptureController extends BaseController {
           ? null
           : String(this.runtime.selectionDictionaryGroupId),
       excludedPrograms: [...config.selection.excludedPrograms],
-      ocrSupported: OCR_SUPPORTED,
       ocrDictionaryShortcut: config.shortcuts.ocrDictionary,
       ocrAiShortcut: config.shortcuts.ocrAi,
       ocrDictionaryRegistered: this.runtime.shortcutRegister.isRegistered(OCR_DICTIONARY_SHORTCUT),

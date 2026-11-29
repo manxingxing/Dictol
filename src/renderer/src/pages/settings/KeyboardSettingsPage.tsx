@@ -75,7 +75,7 @@ export function KeyboardSettingsPage(): React.JSX.Element {
       ? (updateScreenshotShortcutMutation.data.error ?? '无法保存截图翻译设置。')
       : null) ??
     screenshotStatusQuery.error?.message ??
-    (screenshotStatus?.supported && screenshotStatus.shortcut && !screenshotStatus.registered
+    (screenshotStatus?.shortcut && !screenshotStatus.registered
       ? `截图翻译快捷键 ${formatShortcut(screenshotStatus.shortcut, window.dictol.platform)} 注册失败，可能已被系统或其他应用占用。请更换快捷键。`
       : null)
   const clipboardStatusMessage =
@@ -196,7 +196,7 @@ export function KeyboardSettingsPage(): React.JSX.Element {
             {captureShortcutError}
           </p>
         )}
-        {captureStatus?.ocrSupported && (
+        {captureStatus && (
           <>
             <SettingsRow
               label="悬停查词"
@@ -272,7 +272,7 @@ export function KeyboardSettingsPage(): React.JSX.Element {
             {selectionShortcutMessage}
           </p>
         )}
-        {screenshotStatus?.supported && (
+        {screenshotStatus && (
           <SettingsRow
             label="截图翻译"
             description={

@@ -2,7 +2,6 @@ import { app, Menu, nativeImage, Tray, type MenuItemConstructorOptions } from 'e
 
 import trayIconPath from '../../resources/tray-icon.png?asset'
 import type { AppRuntime } from './app-runtime'
-import { OCR_SUPPORTED } from '../shared/ocr'
 
 /** Keeps Dictol available after its main window has been hidden. */
 export class TrayManager {
@@ -39,15 +38,13 @@ export class TrayManager {
       { label: '显示 Dictol', click: this.showMainWindow },
       { type: 'separator' }
     ]
-    if (OCR_SUPPORTED) {
-      const shortcut = this.runtime.appConfig.load().shortcuts.screenshotTranslation
-      items.push({
-        label: '截图翻译',
-        accelerator: shortcut || undefined,
-        registerAccelerator: false,
-        click: () => void this.runtime.actions.screenshotTranslation.toggleSelector()
-      })
-    }
+    const shortcut = this.runtime.appConfig.load().shortcuts.screenshotTranslation
+    items.push({
+      label: '截图翻译',
+      accelerator: shortcut || undefined,
+      registerAccelerator: false,
+      click: () => void this.runtime.actions.screenshotTranslation.toggleSelector()
+    })
     const clipboardShortcut = this.runtime.appConfig.load().shortcuts.clipboardTranslation
     items.push({
       label: '翻译剪贴板内容',

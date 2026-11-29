@@ -59,6 +59,10 @@ for (const [platform, recognitionFails] of [
   test(`${platform} OCR ${recognitionFails ? 'failure' : 'success'} captures PNG before progress and OCR`, async () => {
     const events = []
     const windows = []
+    const ocrConfig =
+      platform === 'win32'
+        ? { language: 'ja-JP', captureEngine: 'wgc' }
+        : { recognitionMode: 'accurate' }
     const displays = [
       { id: 1, bounds: { x: 0, y: 0, width: 100, height: 100 } },
       { id: 2, bounds: { x: 100, y: 0, width: 100, height: 100 } }
@@ -130,8 +134,8 @@ for (const [platform, recognitionFails] of [
         }
       },
       '../ocr/screenshot-ocr': {
-        recognizeScreenshotText: async (png, language) => {
-          assert.equal(language, platform === 'win32' ? 'ja-JP' : undefined)
+        recognizeScreenshotText: async (png, config) => {
+          assert.deepEqual(config, ocrConfig)
           assert.ok(events.includes('progress'), 'Progress must be shown during OCR')
           events.push(`ocr:png:${png.toString()}`)
           if (recognitionFails) throw new Error('Vision failed')
@@ -147,10 +151,7 @@ for (const [platform, recognitionFails] of [
         throw new Error('Screenshot OCR must not access the built-in lexicon')
       },
       appConfig: {
-        load: () => {
-          assert.equal(platform, 'win32')
-          return { ocr: { language: 'ja-JP', captureEngine: 'wgc' } }
-        }
+        load: () => ({ ocr: ocrConfig })
       },
       actions: {
         translation: {
