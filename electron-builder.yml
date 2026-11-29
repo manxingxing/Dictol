@@ -158,6 +158,7 @@ nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
 mac:
+  appId: Dictol
   icon: build/icon.icns
   minimumSystemVersion: '13.0'
   artifactName: ${name}-${version}-${arch}-mac.${ext}
