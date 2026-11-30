@@ -146,11 +146,16 @@ export function installAppMenu(runtime: AppRuntime): void {
       submenu: [
         {
           label: '截图翻译',
-          click: () => void runtime.actions.screenshotTranslation.toggleSelector()
+          click: () => void runtime.actions.screenshotOcr.toggle('translation')
         },
         {
           label: '翻译剪贴板内容',
           click: () => void runtime.actions.clipboardTranslation.translateFromClipboard()
+        },
+        { type: 'separator' },
+        {
+          label: '静默 OCR',
+          click: () => void runtime.actions.screenshotOcr.toggle('clipboard')
         }
       ]
     },

@@ -43,6 +43,7 @@ export type AppConfig = {
     ocrDictionary: string
     ocrAi: string
     screenshotTranslation: string
+    silentOcr: string
     clipboardTranslation: string
   }
   selection: {
@@ -79,6 +80,7 @@ const DEFAULT_CONFIG: AppConfig = {
     ocrDictionary: 'Alt+S',
     ocrAi: 'Alt+T',
     screenshotTranslation: process.platform === 'darwin' ? 'Alt+R' : '',
+    silentOcr: '',
     clipboardTranslation: ''
   },
   selection: {
@@ -202,6 +204,7 @@ function parseConfig(value: unknown): AppConfig {
       ocrDictionary?: unknown
       ocrAi?: unknown
       screenshotTranslation?: unknown
+      silentOcr?: unknown
       clipboardTranslation?: unknown
     }
     selection?: { dictionaryGroupId?: unknown; excludedPrograms?: unknown }
@@ -287,6 +290,10 @@ function parseConfig(value: unknown): AppConfig {
         typeof candidate.shortcuts?.screenshotTranslation === 'string'
           ? candidate.shortcuts.screenshotTranslation.trim()
           : DEFAULT_CONFIG.shortcuts.screenshotTranslation,
+      silentOcr:
+        typeof candidate.shortcuts?.silentOcr === 'string'
+          ? candidate.shortcuts.silentOcr.trim()
+          : DEFAULT_CONFIG.shortcuts.silentOcr,
       clipboardTranslation:
         typeof candidate.shortcuts?.clipboardTranslation === 'string'
           ? candidate.shortcuts.clipboardTranslation.trim()

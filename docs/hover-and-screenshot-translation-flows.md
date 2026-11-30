@@ -86,7 +86,7 @@ Windows 普通词典悬停仍保留独立的原生截图/OCR 路径及未命中�
 
 AI 路径用 `finally` 释放句柄；GDI 与 WGC 截图后的像素统一由 `Arc<RawFrame>` 管理，不保留截图会话。
 
-## 截图翻译
+## 截图翻译与静默 OCR
 
 ```mermaid
 flowchart TD
@@ -96,13 +96,18 @@ flowchart TD
     C -- 确认 --> E[从同一帧裁剪并关闭遮罩]
     E --> F[显示正在识别]
     F --> G[原生识别裁剪图并释放图像]
-    G --> H[拼接文本并打开翻译窗口]
+    G --> H[拼接文本]
+    H --> I{触发入口}
+    I -- 截图翻译 --> J[打开翻译窗口]
+    I -- 静默 OCR --> K[写入剪贴板]
 ```
 
 macOS 用 AppKit 绘制冻结画面，使用现有 ScreenCaptureKit 采集和 Vision OCR。Windows 用 Win32 绘制冻结画面，按配置选择 GDI 或 WGC，再使用 Windows.Media.Ocr。两端都使用实际像素裁剪冻结帧，经主进程传递选区坐标、原生裁剪句柄和识别结果。Windows 选区的屏幕像素坐标在主进程转换成 Electron DIP，以定位识别提示和翻译浮窗。
+
+截图翻译和静默 OCR 共用 `ScreenshotOcrAction` 的同一个会话。原生选区是进程级单例，任一入口在选区阶段再次触发都会取消当前选区，两者不会同时出现。静默 OCR 和截图翻译使用相同的段落拼接，但不截断文本，成功时不显示提示，只在失败时提示。
 
 ## 对照源码
 
 - [悬停入口及 FORCE_OCR](../src/main/ocr/ocr.ts)、[Accessibility 结果处理](../src/main/ocr/accessibility.ts)。
 - [macOS OCR](../src/main/ocr/mac-ocr.ts)、[Windows OCR](../src/main/ocr/win-ocr.ts)、[文本命中与上下文](../src/main/ocr/ocr-text.ts)。
-- [截图翻译](../src/main/action/screenshot-translation.ts)、[原生选区与识别适配](../src/main/ocr/screenshot-ocr.ts)、[文本拼接](../src/main/ocr/ocr-translation.ts)。
+- [截图翻译与静默 OCR](../src/main/action/screenshot-ocr.ts)、[原生选区与识别适配](../src/main/ocr/screenshot-ocr.ts)、[文本拼接](../src/main/ocr/ocr-translation.ts)。

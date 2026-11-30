@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { AppConfigStore, type AppConfig } from './app-config'
 import { TranslationActions } from './action/translation'
-import { ScreenshotTranslationAction } from './action/screenshot-translation'
+import { ScreenshotOcrAction } from './action/screenshot-ocr'
 import { ClipboardTranslationAction } from './action/clipboard-translation'
 import { SelectionExplanationAction } from './action/selection-explanation'
 import { AiLookupService } from './ai-service'
@@ -36,6 +36,7 @@ import {
   OCR_DICTIONARY_SHORTCUT,
   SCREENSHOT_TRANSLATION_SHORTCUT,
   SHOW_MAIN_WINDOW_SHORTCUT,
+  SILENT_OCR_SHORTCUT,
   TRANSLATE_SELECTION_SHORTCUT
 } from '../shared/shortcuts'
 
@@ -66,7 +67,7 @@ export class AppRuntime {
   readonly actions = {
     explanation: new SelectionExplanationAction(this),
     translation: new TranslationActions(this),
-    screenshotTranslation: new ScreenshotTranslationAction(this),
+    screenshotOcr: new ScreenshotOcrAction(this),
     clipboardTranslation: new ClipboardTranslationAction(this)
   }
   trayManager: TrayManager = new TrayManager(this)
@@ -250,6 +251,7 @@ export class AppRuntime {
     // On first launch IPC registers the popup handlers before enabling OCR shortcuts.
     if (this.initialized) this.registerOcrShortcuts(config)
     this.registerScreenshotTranslationShortcut(config)
+    this.registerSilentOcrShortcut(config)
   }
 
   private registerOcrShortcuts(config: AppConfig): void {
@@ -285,8 +287,20 @@ export class AppRuntime {
     this.shortcutRegister.register(
       SCREENSHOT_TRANSLATION_SHORTCUT,
       config.shortcuts.screenshotTranslation,
-      { handleShortcut: () => this.actions.screenshotTranslation.toggleSelector() }
+      { handleShortcut: () => this.actions.screenshotOcr.toggle('translation') }
     )
+  }
+
+  restartSilentOcrShortcut(): void {
+    this.registerSilentOcrShortcut(this.appConfig.load())
+  }
+
+  private registerSilentOcrShortcut(config: AppConfig): void {
+    this.shortcutRegister.unregister(SILENT_OCR_SHORTCUT)
+    if (!config.shortcuts.silentOcr) return
+    this.shortcutRegister.register(SILENT_OCR_SHORTCUT, config.shortcuts.silentOcr, {
+      handleShortcut: () => this.actions.screenshotOcr.toggle('clipboard')
+    })
   }
 
   restartClipboardTranslationShortcut(): boolean {
@@ -360,6 +374,7 @@ export class AppRuntime {
     this.shortcutRegister.unregister(OCR_DICTIONARY_SHORTCUT)
     this.shortcutRegister.unregister(OCR_AI_SHORTCUT)
     this.shortcutRegister.unregister(SCREENSHOT_TRANSLATION_SHORTCUT)
+    this.shortcutRegister.unregister(SILENT_OCR_SHORTCUT)
     this.shortcutRegister.unregister(CLIPBOARD_TRANSLATION_SHORTCUT)
     const config = this.appConfig.load()
     this.initSelectionHook(config)
@@ -373,7 +388,7 @@ export class AppRuntime {
     this.selectionHookService.dispose()
     this.actions.explanation.dispose()
     this.actions.clipboardTranslation.dispose()
-    this.actions.screenshotTranslation.dispose()
+    this.actions.screenshotOcr.dispose()
     this.trayManager.dispose()
     this.adBlockService.dispose()
     this.windowManager.dispose()

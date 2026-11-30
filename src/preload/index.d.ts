@@ -6,6 +6,7 @@ import type {
 import type { WordCaptureStatus, WordCaptureShortcutResult } from '../main/controller/word-capture'
 import type { ToastPayload } from '../shared/notification'
 import type { OcrConfig } from '../shared/ocr-settings'
+import type { SilentOcrSettingResult, SilentOcrStatus } from '../shared/ocr'
 import type {
   TtsConfig,
   TtsCredentialsStatus,
@@ -462,6 +463,8 @@ declare global {
       ocr: {
         getConfig: () => Promise<OcrConfig | null>
         saveConfig: (config: OcrConfig) => Promise<OcrConfig | null>
+        getSilentOcrStatus: () => Promise<SilentOcrStatus | null>
+        setSilentOcrShortcut: (shortcut: string) => Promise<SilentOcrSettingResult | null>
       }
       tts: TtsPlayback & {
         getConfig: () => Promise<TtsConfig | null>
