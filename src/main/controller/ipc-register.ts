@@ -15,6 +15,7 @@ import { SelectionToolbarController } from './selection-toolbar'
 import { SelectionExplanationController } from './selection-explanation'
 import { TranslationController } from './translation'
 import { ScreenshotTranslationController } from './screenshot-translation'
+import { SilentOcrController } from './silent-ocr'
 import { TtsController } from './tts'
 import { OcrController } from './ocr'
 import { WordCaptureController } from './word-capture'
@@ -47,6 +48,7 @@ export const registerIPCHandlers = (appRuntime: AppRuntime): void => {
     new SelectionExplanationController(appRuntime),
     translationController,
     new ScreenshotTranslationController(appRuntime),
+    new SilentOcrController(appRuntime),
     new SelectionToolbarController(appRuntime, translationController),
     new WordCaptureController(appRuntime),
     new WordLookupController(appRuntime),
@@ -59,4 +61,5 @@ export const registerIPCHandlers = (appRuntime: AppRuntime): void => {
   controllers.forEach((controller) => controller.mount())
   appRuntime.restartOcrShortcuts()
   appRuntime.restartScreenshotTranslationShortcut()
+  appRuntime.restartSilentOcrShortcut()
 }

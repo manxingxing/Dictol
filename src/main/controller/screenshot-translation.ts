@@ -55,7 +55,7 @@ export class ScreenshotTranslationController extends BaseController {
       this.runtime.restartScreenshotTranslationShortcut()
       return { ok: false, status: this.status(), error: '这个快捷键无效或已被占用。' }
     }
-    if (!normalized) this.runtime.actions.screenshotTranslation.cancelSelection()
+    if (!normalized) this.runtime.actions.screenshotOcr.cancelSelection()
     return { ok: true, status: this.status() }
   }
 }

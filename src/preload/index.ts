@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { AppMenuAction } from '../shared/app-menu'
 import type { OcrConfig } from '../shared/ocr-settings'
+import type { SilentOcrSettingResult, SilentOcrStatus } from '../shared/ocr'
 import { createTtsPlayback, getSystemTtsVoices, onSystemTtsVoicesChanged } from './tts'
 import { getMainWindowChromeMaterial } from '../shared/window-chrome'
 import type { TtsConfig, TtsCredentialsStatus, TtsSaveSettingsRequest } from '../shared/tts'
@@ -537,7 +538,11 @@ const api = Object.freeze({
   ocr: Object.freeze({
     getConfig: (): Promise<OcrConfig | null> => ipcRenderer.invoke('ocr:get-config'),
     saveConfig: (config: OcrConfig): Promise<OcrConfig | null> =>
-      ipcRenderer.invoke('ocr:save-config', config)
+      ipcRenderer.invoke('ocr:save-config', config),
+    getSilentOcrStatus: (): Promise<SilentOcrStatus | null> =>
+      ipcRenderer.invoke('silent-ocr:status'),
+    setSilentOcrShortcut: (shortcut: string): Promise<SilentOcrSettingResult | null> =>
+      ipcRenderer.invoke('silent-ocr:set-shortcut', shortcut)
   }),
   tts: Object.freeze({
     ...createTtsPlayback(),

@@ -43,7 +43,7 @@ export class TrayManager {
       label: '截图翻译',
       accelerator: shortcut || undefined,
       registerAccelerator: false,
-      click: () => void this.runtime.actions.screenshotTranslation.toggleSelector()
+      click: () => void this.runtime.actions.screenshotOcr.toggle('translation')
     })
     const clipboardShortcut = this.runtime.appConfig.load().shortcuts.clipboardTranslation
     items.push({
@@ -51,6 +51,14 @@ export class TrayManager {
       accelerator: clipboardShortcut || undefined,
       registerAccelerator: false,
       click: () => void this.runtime.actions.clipboardTranslation.translateFromClipboard()
+    })
+    items.push({ type: 'separator' })
+    const silentOcrShortcut = this.runtime.appConfig.load().shortcuts.silentOcr
+    items.push({
+      label: '静默 OCR',
+      accelerator: silentOcrShortcut || undefined,
+      registerAccelerator: false,
+      click: () => void this.runtime.actions.screenshotOcr.toggle('clipboard')
     })
     items.push({ type: 'separator' })
     items.push({ label: '退出 Dictol', click: () => app.quit() })

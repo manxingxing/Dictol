@@ -6,6 +6,7 @@ import {
   useKeyboardShortcutStatus,
   useUpdateMainWindowShortcut
 } from '@/hooks/use-keyboard-shortcuts'
+import { useSilentOcrStatus, useUpdateSilentOcrShortcut } from '@/hooks/use-ocr-config'
 import {
   useClipboardTranslationStatus,
   useSelectionTranslationShortcutStatus,
@@ -24,6 +25,7 @@ import { useAppStore } from '@/stores/app-store'
 import {
   CLIPBOARD_TRANSLATION_SHORTCUT,
   SCREENSHOT_TRANSLATION_SHORTCUT,
+  SILENT_OCR_SHORTCUT,
   TRANSLATE_SELECTION_SHORTCUT
 } from '../../../../shared/shortcuts'
 
@@ -40,6 +42,10 @@ export function KeyboardSettingsPage(): React.JSX.Element {
   const selectionShortcutStatus = selectionShortcutStatusQuery.data
   const screenshotStatusQuery = useScreenshotTranslationStatus()
   const screenshotStatus = screenshotStatusQuery.data
+  const silentOcrStatusQuery = useSilentOcrStatus()
+  const silentOcrStatus = silentOcrStatusQuery.data
+  const updateSilentOcrShortcutMutation = useUpdateSilentOcrShortcut()
+  const resetSilentOcrShortcutMutation = updateSilentOcrShortcutMutation.reset
   const clipboardStatusQuery = useClipboardTranslationStatus()
   const clipboardStatus = clipboardStatusQuery.data
   const updateSelectionShortcutMutation = useUpdateSelectionTranslationShortcut()
@@ -78,6 +84,15 @@ export function KeyboardSettingsPage(): React.JSX.Element {
     (screenshotStatus?.shortcut && !screenshotStatus.registered
       ? `截图翻译快捷键 ${formatShortcut(screenshotStatus.shortcut, window.dictol.platform)} 注册失败，可能已被系统或其他应用占用。请更换快捷键。`
       : null)
+  const silentOcrStatusMessage =
+    updateSilentOcrShortcutMutation.error?.message ??
+    (updateSilentOcrShortcutMutation.data?.ok === false
+      ? (updateSilentOcrShortcutMutation.data.error ?? '无法保存静默 OCR 设置。')
+      : null) ??
+    silentOcrStatusQuery.error?.message ??
+    (silentOcrStatus?.shortcut && !silentOcrStatus.registered
+      ? `静默 OCR 快捷键 ${formatShortcut(silentOcrStatus.shortcut, window.dictol.platform)} 注册失败，可能已被系统或其他应用占用。请更换快捷键。`
+      : null)
   const clipboardStatusMessage =
     updateClipboardShortcutMutation.error?.message ??
     (updateClipboardShortcutMutation.data?.ok === false
@@ -95,6 +110,10 @@ export function KeyboardSettingsPage(): React.JSX.Element {
   useEffect(() => {
     if (screenshotStatusQuery.dataUpdatedAt) resetScreenshotShortcutMutation()
   }, [screenshotStatusQuery.dataUpdatedAt, resetScreenshotShortcutMutation])
+
+  useEffect(() => {
+    if (silentOcrStatusQuery.dataUpdatedAt) resetSilentOcrShortcutMutation()
+  }, [silentOcrStatusQuery.dataUpdatedAt, resetSilentOcrShortcutMutation])
 
   useEffect(() => {
     if (clipboardStatusQuery.dataUpdatedAt) resetClipboardShortcutMutation()
@@ -118,6 +137,10 @@ export function KeyboardSettingsPage(): React.JSX.Element {
 
   const updateScreenshotShortcut = async (shortcut: string): Promise<void> => {
     await updateScreenshotShortcutMutation.mutateAsync(shortcut)
+  }
+
+  const updateSilentOcrShortcut = async (shortcut: string): Promise<void> => {
+    await updateSilentOcrShortcutMutation.mutateAsync(shortcut)
   }
 
   const updateClipboardShortcut = async (shortcut: string): Promise<void> => {
@@ -298,6 +321,34 @@ export function KeyboardSettingsPage(): React.JSX.Element {
             role="alert"
           >
             {screenshotStatusMessage}
+          </p>
+        )}
+        {silentOcrStatus && (
+          <SettingsRow
+            label="静默 OCR"
+            description={
+              !silentOcrStatus.shortcut
+                ? '未设置快捷键'
+                : silentOcrStatus.registered
+                  ? '框选屏幕文字，识别结果复制到剪贴板'
+                  : '快捷键未启用，请重新设置'
+            }
+          >
+            <ShortcutSettingControl
+              allowClear
+              command={SILENT_OCR_SHORTCUT}
+              currentShortcut={silentOcrStatus.shortcut}
+              onClear={() => updateSilentOcrShortcut('')}
+              onUpdate={updateSilentOcrShortcut}
+            />
+          </SettingsRow>
+        )}
+        {silentOcrStatusMessage && (
+          <p
+            className="border-b border-border bg-card px-4 py-2 text-xs text-destructive last:border-b-0"
+            role="alert"
+          >
+            {silentOcrStatusMessage}
           </p>
         )}
         {clipboardStatus?.supported && (

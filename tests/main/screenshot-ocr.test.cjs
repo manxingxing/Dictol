@@ -10,7 +10,7 @@ const esbuild = require('esbuild')
 async function loadAction(mocks, platform) {
   const root = path.resolve(__dirname, '../..')
   const result = await esbuild.build({
-    entryPoints: [path.join(root, 'src/main/action/screenshot-translation.ts')],
+    entryPoints: [path.join(root, 'src/main/action/screenshot-ocr.ts')],
     bundle: true,
     platform: 'node',
     define: { 'process.platform': JSON.stringify(platform) },
@@ -23,13 +23,13 @@ async function loadAction(mocks, platform) {
   const originalRequire = compiled.require.bind(compiled)
   compiled.require = (name) => mocks[name] ?? originalRequire(name)
   compiled._compile(result.outputFiles[0].text, compiled.filename)
-  return compiled.exports.ScreenshotTranslationAction
+  return compiled.exports.ScreenshotOcrAction
 }
 
 const physical = { x: -2600, y: 60, width: 300, height: 150 }
 const dip = { x: -1733, y: 40, width: 200, height: 100 }
 
-async function testAction(platform, { select, fail = false } = {}) {
+async function testAction(platform, { select, fail = false, text = '原始冻结帧文字' } = {}) {
   const events = []
   const config =
     platform === 'win32'
@@ -83,7 +83,7 @@ async function testAction(platform, { select, fail = false } = {}) {
     recognize: async () => {
       events.push('ocr:retained-crop')
       if (fail) throw new Error('识别失败')
-      return '原始冻结帧文字'
+      return text
     },
     dispose: () => events.push('dispose:crop')
   }
@@ -95,9 +95,13 @@ async function testAction(platform, { select, fail = false } = {}) {
     {
       electron: {
         BrowserWindow: ProgressWindow,
+        clipboard: { writeText: (value) => events.push(['clipboard', value]) },
         Notification: class {
+          constructor(options) {
+            this.options = options
+          }
           show() {
-            events.push('notification')
+            events.push(['notification', this.options.title])
           }
         },
         screen
@@ -120,7 +124,7 @@ async function testAction(platform, { select, fail = false } = {}) {
 for (const platform of ['darwin', 'win32']) {
   test(`${platform} recognizes retained crop after showing progress and positions translation`, async () => {
     const { action, events, screen } = await testAction(platform)
-    await action.toggleSelector()
+    await action.toggle('translation')
     assert.deepEqual(events, [
       'select',
       'progress',
@@ -140,8 +144,8 @@ test('a second shortcut cancels selection and releases a late crop without recog
         finish = () => resolve(crop)
       })
   })
-  const pending = action.toggleSelector()
-  await action.toggleSelector()
+  const pending = action.toggle('translation')
+  await action.toggle('translation')
   screen.emit('display-removed')
   finish()
   await pending
@@ -157,11 +161,11 @@ test('display changes cancel active selection and allow a new session after sett
         finish = resolve
       })
   })
-  const pending = action.toggleSelector()
+  const pending = action.toggle('translation')
   screen.emit('display-metrics-changed')
   finish(null)
   await pending
-  const retry = action.toggleSelector()
+  const retry = action.toggle('translation')
   finish(null)
   await retry
   assert.deepEqual(events, ['select', 'cancel', 'select'])
@@ -171,13 +175,13 @@ test('a selection near the bottom opens translation above it on the same display
   const { action, events } = await testAction('darwin', {
     select: (crop) => ({ ...crop, bounds: { x: -40, y: 890, width: 35, height: 100 } })
   })
-  await action.toggleSelector()
+  await action.toggle('translation')
   assert.deepEqual(events.at(-2), ['原始冻结帧文字', { x: -520, y: 618 }])
 })
 
 test('OCR errors release the native image and display status feedback', async () => {
   const { action, events } = await testAction('darwin', { fail: true })
-  await action.toggleSelector()
+  await action.toggle('translation')
   assert.deepEqual(events.slice(0, 4), ['select', 'progress', 'ocr:retained-crop', 'dispose:crop'])
   assert.match(events.find((event) => Array.isArray(event) && event[0] === 'error')[1], /识别失败/)
   action.dispose()
@@ -196,10 +200,66 @@ test('disposing during OCR releases the native crop and suppresses the late tran
         })
     })
   })
-  const pending = action.toggleSelector()
+  const pending = action.toggle('translation')
   await started.promise
   action.dispose()
   finish('late translation')
   await pending
   assert.deepEqual(events, ['select', 'progress', 'dispose:crop'])
+})
+
+test('silent OCR copies the recognized text without opening translation', async () => {
+  const { action, events } = await testAction('darwin')
+  await action.toggle('clipboard')
+  assert.deepEqual(events, [
+    'select',
+    'progress',
+    'ocr:retained-crop',
+    ['clipboard', '原始冻结帧文字'],
+    'dispose:crop'
+  ])
+})
+
+test('silent OCR does not truncate long text', async () => {
+  const text = 'a'.repeat(20_000)
+  const { action, events } = await testAction('win32', { text })
+  await action.toggle('clipboard')
+  assert.deepEqual(events.at(-2), ['clipboard', text])
+})
+
+test('silent OCR reports empty recognition and leaves the clipboard untouched', async () => {
+  const { action, events } = await testAction('darwin', { text: '' })
+  await action.toggle('clipboard')
+  assert.equal(
+    events.some((event) => Array.isArray(event) && event[0] === 'clipboard'),
+    false
+  )
+  assert.match(
+    events.find((event) => Array.isArray(event) && event[0] === 'error')[1],
+    /没有识别到文字/
+  )
+  action.dispose()
+})
+
+test('silent OCR and screenshot translation share one selector session', async () => {
+  let finish
+  const { action, events } = await testAction('darwin', {
+    select: (crop) =>
+      new Promise((resolve) => {
+        finish = () => resolve(crop)
+      })
+  })
+  const pending = action.toggle('translation')
+  await action.toggle('clipboard')
+  finish()
+  await pending
+  assert.deepEqual(events, ['select', 'cancel', 'dispose:crop'])
+})
+
+test('silent OCR errors without a region use the silent OCR notification title', async () => {
+  const { action, events } = await testAction('darwin', {
+    select: () => Promise.reject(new Error('无法截屏'))
+  })
+  await action.toggle('clipboard')
+  assert.deepEqual(events, ['select', ['notification', '静默 OCR']])
 })
