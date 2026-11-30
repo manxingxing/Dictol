@@ -367,6 +367,7 @@ export class AppRuntime {
     this.shortcutRegister.unregisterAll()
     this.selectionHookService.dispose()
     this.actions.explanation.dispose()
+    this.actions.clipboardTranslation.dispose()
     this.actions.screenshotTranslation.dispose()
     this.trayManager.dispose()
     this.adBlockService.dispose()
