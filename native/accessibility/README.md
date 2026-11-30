@@ -12,6 +12,9 @@ The package exports the same API on macOS and Windows:
   The surrounding window includes up to 4096 characters on each side. Offsets are
   UTF-16, and `programName` matches selection-hook's bundle identifier on macOS
   or executable filename on Windows. Unsupported or empty selections have no result.
+  macOS also reads text marker selections exposed by web documents and expands
+  them to nearby paragraph boundaries within the same limit. Windows checks
+  ancestor text providers when the focused provider has no selected text.
 - AI lookups pass `includeContext: true`: macOS can join adjacent inline
   Accessibility text nodes, while Windows returns the containing UI Automation
   paragraph for shared sentence extraction in the main process.

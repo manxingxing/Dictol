@@ -784,16 +784,10 @@ int dictol_read_mac_accessible_text(double x, double y, int include_context,
     }
 }
 
-// Read a continuous selection without modifying the application's selection.
-static NSDictionary *selection_context(AXUIElementRef element) {
-    if ([string_attribute(element, kAXSubroleAttribute) isEqualToString:@"AXSecureTextField"]) return nil;
-    CFTypeRef ranges = NULL;
-    AXUIElementCopyAttributeValue(element, kAXSelectedTextRangesAttribute, &ranges);
-    BOOL multiple = ranges && CFGetTypeID(ranges) == CFArrayGetTypeID() &&
-                    CFArrayGetCount((CFArrayRef)ranges) > 1;
-    if (ranges) CFRelease(ranges);
-    if (multiple) return nil;
+static const CFIndex selection_max_length = 200;
+static const CFIndex selection_context_side_limit = 4096;
 
+static NSDictionary *selection_context_for_range(AXUIElementRef element) {
     CFTypeRef value = NULL;
     AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute, &value);
     CFRange selected = CFRangeMake(0, 0);
@@ -801,7 +795,8 @@ static NSDictionary *selection_context(AXUIElementRef element) {
                  AXValueGetType(value) == kAXValueCFRangeType &&
                  AXValueGetValue(value, kAXValueCFRangeType, &selected);
     if (value) CFRelease(value);
-    if (!valid || selected.location < 0 || selected.length <= 0 || selected.length > 200) return nil;
+    if (!valid || selected.location < 0 || selected.length <= 0 ||
+        selected.length > selection_max_length) return nil;
 
     CFTypeRef count_value = NULL;
     AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute, &count_value);
@@ -816,8 +811,9 @@ static NSDictionary *selection_context(AXUIElementRef element) {
         count = full_text.length;
     }
     if (selected.location > count || selected.length > count - selected.location) return nil;
-    CFIndex start = MAX(0, selected.location - 4096);
-    CFRange range = CFRangeMake(start, MIN(count - start, selected.location - start + selected.length + 4096));
+    CFIndex start = MAX(0, selected.location - selection_context_side_limit);
+    CFRange range = CFRangeMake(start, MIN(count - start, selected.location - start + selected.length +
+                                                        selection_context_side_limit));
     AXValueRef parameter = AXValueCreate(kAXValueCFRangeType, &range);
     CFTypeRef text_value = NULL;
     AXUIElementCopyParameterizedAttributeValue(element, kAXStringForRangeParameterizedAttribute,
@@ -832,10 +828,81 @@ static NSDictionary *selection_context(AXUIElementRef element) {
         }
     }
     NSUInteger offset = selected.location - start;
-    NSDictionary *result = text.length >= offset + selected.length
+    NSDictionary *result = text.length >= offset + selected.length && text.length > (NSUInteger)selected.length
         ? @{ @"text": text, @"start": @(offset), @"end": @(offset + selected.length) } : nil;
     if (text_value) CFRelease(text_value);
     return result;
+}
+
+static id marker_parameter(AXUIElementRef element, CFStringRef attribute, CFTypeRef parameter) {
+    CFTypeRef value = NULL;
+    AXError error = AXUIElementCopyParameterizedAttributeValue(element, attribute, parameter, &value);
+    id result = CFBridgingRelease(value);
+    return error == kAXErrorSuccess ? result : nil;
+}
+
+static NSString *bounded_marker_text(AXUIElementRef element, AXTextMarkerRangeRef range,
+                                     CFIndex limit) {
+    id length = marker_parameter(element, kAXLengthForTextMarkerRangeParameterizedAttribute, range);
+    if (![length isKindOfClass:NSNumber.class] || [length integerValue] <= 0 ||
+        [length integerValue] > limit) return nil;
+    id text = marker_parameter(element, kAXStringForTextMarkerRangeParameterizedAttribute, range);
+    return [text isKindOfClass:NSString.class] && [text length] <= (NSUInteger)limit ? text : nil;
+}
+
+static NSString *marker_context_side(AXUIElementRef element, AXTextMarkerRef edge, BOOL before) {
+    CFStringRef attribute = before ? kAXPreviousParagraphStartTextMarkerForTextMarkerParameterizedAttribute
+                                   : kAXNextParagraphEndTextMarkerForTextMarkerParameterizedAttribute;
+    id boundary = marker_parameter(element, attribute, edge);
+    if (!boundary || CFGetTypeID((__bridge CFTypeRef)boundary) != AXTextMarkerGetTypeID()) return nil;
+    AXTextMarkerRangeRef range = AXTextMarkerRangeCreate(NULL,
+                                                       before ? (__bridge AXTextMarkerRef)boundary : edge,
+                                                       before ? edge : (__bridge AXTextMarkerRef)boundary);
+    if (!range) return nil;
+    NSString *text = bounded_marker_text(element, range, selection_context_side_limit);
+    CFRelease(range);
+    return text;
+}
+
+// Web documents can expose a selection as text markers without a numeric text range.
+static NSDictionary *selection_context_for_markers(AXUIElementRef element) {
+    CFTypeRef value = NULL;
+    AXError error = AXUIElementCopyAttributeValue(element, kAXSelectedTextMarkerRangeAttribute, &value);
+    if (error != kAXErrorSuccess || !value || CFGetTypeID(value) != AXTextMarkerRangeGetTypeID()) {
+        if (value) CFRelease(value);
+        return nil;
+    }
+    id anchor = CFBridgingRelease(AXTextMarkerRangeCopyStartMarker((AXTextMarkerRangeRef)value));
+    id focus = CFBridgingRelease(AXTextMarkerRangeCopyEndMarker((AXTextMarkerRangeRef)value));
+    CFRelease(value);
+    if (!anchor || !focus) return nil;
+    // Providers can report anchor and focus in drag order. Sort them in document order.
+    id ordered = marker_parameter(element, kAXTextMarkerRangeForUnorderedTextMarkersParameterizedAttribute,
+                                  (__bridge CFArrayRef)@[anchor, focus]);
+    if (!ordered || CFGetTypeID((__bridge CFTypeRef)ordered) != AXTextMarkerRangeGetTypeID()) return nil;
+    NSString *selected = bounded_marker_text(element, (__bridge AXTextMarkerRangeRef)ordered,
+                                             selection_max_length);
+    if (!selected.length) return nil;
+    id start = CFBridgingRelease(AXTextMarkerRangeCopyStartMarker((__bridge AXTextMarkerRangeRef)ordered));
+    id end = CFBridgingRelease(AXTextMarkerRangeCopyEndMarker((__bridge AXTextMarkerRangeRef)ordered));
+    if (!start || !end) return nil;
+    NSString *before = marker_context_side(element, (__bridge AXTextMarkerRef)start, YES);
+    NSString *after = marker_context_side(element, (__bridge AXTextMarkerRef)end, NO);
+    if (!before.length && !after.length) return nil;
+    NSString *text = [NSString stringWithFormat:@"%@%@%@", before ?: @"", selected, after ?: @""];
+    return @{ @"text": text, @"start": @(before.length), @"end": @(before.length + selected.length) };
+}
+
+static NSDictionary *selection_context(AXUIElementRef element, BOOL *blocked) {
+    *blocked = [string_attribute(element, kAXSubroleAttribute) isEqualToString:@"AXSecureTextField"];
+    if (*blocked) return nil;
+    CFTypeRef ranges = NULL;
+    AXUIElementCopyAttributeValue(element, kAXSelectedTextRangesAttribute, &ranges);
+    *blocked = ranges && CFGetTypeID(ranges) == CFArrayGetTypeID() &&
+               CFArrayGetCount((CFArrayRef)ranges) > 1;
+    if (ranges) CFRelease(ranges);
+    if (*blocked) return nil;
+    return selection_context_for_range(element) ?: selection_context_for_markers(element);
 }
 
 int dictol_read_mac_accessible_selection(uint8_t **output, size_t *output_length) {
@@ -856,8 +923,9 @@ int dictol_read_mac_accessible_selection(uint8_t **output, size_t *output_length
                 AXUIElementRef element = (AXUIElementRef)CFRetain(focused);
                 for (int depth = 0; pid != getpid() && depth < 8; depth++) {
                     AXUIElementSetMessagingTimeout(element, 0.3f);
-                    if ([string_attribute(element, kAXSubroleAttribute) isEqualToString:@"AXSecureTextField"]) break;
-                    NSDictionary *context = selection_context(element);
+                    BOOL blocked = NO;
+                    NSDictionary *context = selection_context(element, &blocked);
+                    if (blocked) break;
                     if (context && program.length) {
                         result = [context mutableCopy];
                         result[@"programName"] = program;

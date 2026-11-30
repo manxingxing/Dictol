@@ -200,61 +200,73 @@ pub fn read_accessible_selection() -> windows::core::Result<Option<AccessibleSel
     let path = String::from_utf16_lossy(&path[..length as usize]);
     let program_name = path.rsplit('\\').next().unwrap_or(&path).to_owned();
     let walker = unsafe { automation.ControlViewWalker()? };
-    for _ in 0..8 {
-        if let Ok(pattern) =
-            unsafe { element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) }
-        {
-            let ranges = unsafe { pattern.GetSelection()? };
-            if unsafe { ranges.Length()? } != 1 {
-                return Ok(None);
-            }
-            let selection = unsafe { ranges.GetElement(0)? };
-            let selected = unsafe { selection.GetText(201)? }.to_string();
-            if selected.trim().is_empty() || selected.encode_utf16().count() > 200 {
-                return Ok(None);
-            }
-            let context = unsafe { selection.Clone()? };
-            unsafe {
-                context.MoveEndpointByUnit(
-                    TextPatternRangeEndpoint_Start,
-                    TextUnit_Character,
-                    -4096,
-                )?;
-                context.MoveEndpointByUnit(
-                    TextPatternRangeEndpoint_End,
-                    TextUnit_Character,
-                    4096,
-                )?;
-            }
-            let prefix = unsafe { context.Clone()? };
-            unsafe {
-                prefix.MoveEndpointByRange(
-                    TextPatternRangeEndpoint_End,
-                    &selection,
-                    TextPatternRangeEndpoint_Start,
-                )?
+    for depth in 0..8 {
+        if depth > 0 {
+            let Ok(parent) = (unsafe { walker.GetParentElement(&element) }) else {
+                break;
             };
-            let before = unsafe { prefix.GetText(-1)? }.to_string();
-            let text = unsafe { context.GetText(-1)? }.to_string();
-            if !text
-                .strip_prefix(&before)
-                .is_some_and(|after| after.starts_with(&selected))
+            if unsafe { parent.CurrentProcessId()? } as u32 != pid
+                || unsafe { parent.CurrentIsPassword()? }.as_bool()
             {
-                return Ok(None);
+                break;
             }
-            let start = before.encode_utf16().count() as u32;
-            let end = start + selected.encode_utf16().count() as u32;
-            return Ok(Some(AccessibleSelection {
-                text,
-                start,
-                end,
-                program_name,
-            }));
+            element = parent;
         }
-        let Ok(parent) = (unsafe { walker.GetParentElement(&element) }) else {
-            break;
+        let Ok(pattern) =
+            (unsafe { element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) })
+        else {
+            continue;
         };
-        element = parent;
+        // A focused control can expose TextPattern while its document owns the selection.
+        let Ok(ranges) = (unsafe { pattern.GetSelection() }) else {
+            continue;
+        };
+        match unsafe { ranges.Length()? } {
+            0 => continue,
+            1 => {}
+            _ => return Ok(None),
+        }
+        let selection = unsafe { ranges.GetElement(0)? };
+        let selected = unsafe { selection.GetText(201)? }.to_string();
+        if selected.is_empty() {
+            continue;
+        }
+        let selected_length = selected.encode_utf16().count() as u32;
+        if selected.trim().is_empty() || selected_length > 200 {
+            return Ok(None);
+        }
+        let context = unsafe { selection.Clone()? };
+        unsafe {
+            context.MoveEndpointByUnit(
+                TextPatternRangeEndpoint_Start,
+                TextUnit_Character,
+                -4096,
+            )?;
+            context.MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, 4096)?;
+        }
+        let prefix = unsafe { context.Clone()? };
+        unsafe {
+            prefix.MoveEndpointByRange(
+                TextPatternRangeEndpoint_End,
+                &selection,
+                TextPatternRangeEndpoint_Start,
+            )?
+        };
+        let before = unsafe { prefix.GetText(-1)? }.to_string();
+        let text = unsafe { context.GetText(-1)? }.to_string();
+        if !text
+            .strip_prefix(&before)
+            .is_some_and(|after| after.starts_with(&selected))
+        {
+            return Ok(None);
+        }
+        let start = before.encode_utf16().count() as u32;
+        return Ok(Some(AccessibleSelection {
+            text,
+            start,
+            end: start + selected_length,
+            program_name,
+        }));
     }
     Ok(None)
 }

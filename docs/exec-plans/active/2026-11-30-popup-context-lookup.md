@@ -82,3 +82,11 @@
 - 编译运行 `tests/native/accessibility/macos/ax-fallback.m` 和 `selection-context.m`，均通过，覆盖已有悬停回归及新增选区范围、UTF-16、读取窗口、空选区、密码控件和不连续选区。编译链接参数包括 ApplicationServices、Foundation、AppKit 和 NaturalLanguage。
 - `cargo check --manifest-path native/accessibility/windows/Cargo.toml --target x86_64-pc-windows-msvc --offline` 通过。Windows release 交叉编译成功，NAPI CLI 随后的进程状态检查受沙箱限制而报 `spawn EPERM`。已将成功编译的 DLL 复制到 Windows `.node` 预构建，并核对三个平台产物均含两个查词接口。Windows 产物尚未在 Windows 上加载运行。
 - 真实浏览器、PDF、自绘控件中的选区能力、两平台客户端交互、真实 AI 服务及取词延迟尚未验证。当前自动化验证使用 mock 或本地原生测试，计划保留在 active，等待客户端验收后归档。
+
+### 划词上下文缺失跟进
+
+- macOS 字符范围路径依赖选区下标和可读的文本窗口。网页可能只提供文本标记范围。现在字符范围拿不到上下文时，使用文档提供的文本标记，以文档顺序读取选区及两侧段落文字，并从实际读取的文本计算 UTF-16 偏移。每侧仍限制在 4096 个字符单位。[Apple 字符范围属性](https://developer.apple.com/documentation/applicationservices/kaxselectedtextrangeattribute) · [Chromium 文本标记实现](https://raw.githubusercontent.com/chromium/chromium/main/ui/accessibility/platform/ax_utils_mac.mm)
+- Windows 焦点控件即使支持 TextPattern，也可能只返回空范围或光标位置。现在这种情况下会继续检查同一进程的祖先控件，从实际持有选区的文档读取上下文。主进程继续核对选区原文和来源程序。[Microsoft GetSelection](https://learn.microsoft.com/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationtextpattern-getselection)
+- `npm run typecheck` 和 `node --test tests/main/*.test.cjs tests/main/ocr/*.test.mjs` 通过，共 116 项。macOS `selection-context.m` 和 `ax-fallback.m` 均通过，重建了 macOS arm64、x64 模块。Windows Rust 检查和 `cargo xwin build --release` 交叉编译通过，已将生成的 x64 DLL 更新到预构建目录并核对接口。
+- 当前终端没有 macOS 辅助功能权限，Windows 产物也尚未在 Windows 上运行。两平台真实应用中的上下文命中率和取词耗时仍待实测。
+- 实机验收重点包括浏览器普通网页上的正向和反向选区、重复词和跨行选区、独立输入框，以及焦点控件和选区所在文档不同的场景。
