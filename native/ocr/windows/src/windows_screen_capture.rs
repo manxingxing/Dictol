@@ -99,7 +99,7 @@ pub(crate) fn region_size(value: f64) -> Result<u32> {
     Ok(value as u32)
 }
 
-fn monitor_bounds(monitor: &Monitor) -> Result<CaptureBounds> {
+pub(crate) fn monitor_bounds(monitor: &Monitor) -> Result<CaptureBounds> {
     let mut info = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         ..Default::default()
@@ -309,12 +309,33 @@ pub struct RawFrame {
 
 fn capture_display_image(display_id: &str, engine: CaptureEngine) -> Result<RawFrame> {
     let monitor = find_monitor(display_id)?;
+    capture_monitor_image(monitor, engine)
+}
+
+pub(crate) fn capture_monitor_image(monitor: Monitor, engine: CaptureEngine) -> Result<RawFrame> {
     match engine {
         CaptureEngine::Gdi => {
             let bounds = monitor_bounds(&monitor)?;
             capture_gdi(bounds.x, bounds.y, bounds.width, bounds.height)
         }
         CaptureEngine::Wgc => capture_one(monitor, None),
+    }
+}
+
+impl RawFrame {
+    pub(crate) fn copy_region(&self, x: u32, y: u32, width: u32, height: u32) -> Self {
+        let row_bytes = width as usize * 4;
+        let stride = self.width as usize * 4;
+        let mut pixels = vec![0; row_bytes * height as usize];
+        for (row, destination) in pixels.chunks_exact_mut(row_bytes).enumerate() {
+            let start = (y as usize + row) * stride + x as usize * 4;
+            destination.copy_from_slice(&self.pixels[start..start + row_bytes]);
+        }
+        Self {
+            pixels,
+            width,
+            height,
+        }
     }
 }
 

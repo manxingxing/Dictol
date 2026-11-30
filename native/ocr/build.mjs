@@ -36,6 +36,8 @@ function copyBuild(source, platform, arch) {
           'recognizeMacPng',
           'captureAndRecognizeMacText',
           'captureMacOcrImage',
+          'selectMacScreenshotRegion',
+          'cancelScreenshotRegion',
           'chineseWordRange'
         ]
       : [
@@ -47,7 +49,9 @@ function copyBuild(source, platform, arch) {
           'getWindowsDisplayBoundsAtPoint',
           'recognizeWindowsText',
           'captureAndRecognizeWindowsText',
-          'captureWindowsOcrImage'
+          'captureWindowsOcrImage',
+          'selectWindowsScreenshotRegion',
+          'cancelScreenshotRegion'
         ]
   const missing = exports.filter((name) => !binary.includes(Buffer.from(name)))
   if (missing.length)

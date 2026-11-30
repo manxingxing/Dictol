@@ -43,7 +43,7 @@ commonArgs.push(`-mmacosx-version-min=${deploymentTarget}`)
 
 // .m 编译为 Objective-C，绑定层 .mm 编译为 Objective-C++；两者都开启 ARC。
 const objects = []
-for (const source of ['capture.m', 'ocr.m', 'word_tokenizer.m', 'addon.mm']) {
+for (const source of ['capture.m', 'frozen_region.m', 'ocr.m', 'word_tokenizer.m', 'addon.mm']) {
   const objcxx = source.endsWith('.mm')
   const object = join(objectDirectory, `${source}.o`)
   objects.push(object)
@@ -76,8 +76,10 @@ execFileSync(
     ...commonArgs,
     ...objects,
     ...[
+      'AppKit',
       'Foundation',
       'CoreGraphics',
+      'QuartzCore',
       'ScreenCaptureKit',
       'CoreMedia',
       'CoreVideo',

@@ -6,6 +6,38 @@ const { tmpdir } = require('node:os')
 const path = require('node:path')
 
 test(
+  'macOS frozen crop uses its original Retina pixels and releases the source',
+  {
+    skip: process.platform !== 'darwin'
+  },
+  () => {
+    const source = path.resolve(__dirname, '../../../native/ocr/macos/src')
+    const temp = mkdtempSync(path.join(tmpdir(), 'dictol-frozen-crop-'))
+    try {
+      const executable = path.join(temp, 'frozen-crop')
+      execFileSync('clang', [
+        '-fobjc-arc',
+        '-fblocks',
+        `-I${source}`,
+        path.join(source, 'frozen_region.m'),
+        path.join(__dirname, 'macos-frozen-region.m'),
+        '-framework',
+        'AppKit',
+        '-framework',
+        'QuartzCore',
+        '-framework',
+        'CoreGraphics',
+        '-o',
+        executable
+      ])
+      execFileSync(executable)
+    } finally {
+      rmSync(temp, { recursive: true, force: true })
+    }
+  }
+)
+
+test(
   'macOS native capture exports PNG and recognizes text with character geometry',
   {
     skip: process.platform !== 'darwin'
@@ -19,37 +51,47 @@ test(
         encoding: 'utf8'
       }).trim()
       const include = path.resolve(path.dirname(process.execPath), '../include/node')
-      const objects = ['addon.mm', 'ocr.m', 'word_tokenizer.m', 'macos-capture-fixture.m'].map(
-        (file) => {
-          const output = path.join(temp, `${file}.o`)
-          execFileSync(file.endsWith('.mm') ? 'clang++' : 'clang', [
-            ...(file.endsWith('.mm') ? ['-std=c++17'] : []),
-            '-c',
-            file.startsWith('macos-capture') ? path.join(__dirname, file) : path.join(source, file),
-            '-o',
-            output,
-            '-isysroot',
-            sdk,
-            '-mmacosx-version-min=13.0',
-            '-fvisibility=hidden',
-            '-fobjc-arc',
-            '-fblocks',
-            `-I${source}`,
-            `-I${include}`,
-            '-DNODE_GYP_MODULE_NAME=ocr_fixture'
-          ])
-          return output
-        }
-      )
+      const objects = [
+        'addon.mm',
+        'frozen_region.m',
+        'ocr.m',
+        'word_tokenizer.m',
+        'macos-capture-fixture.m'
+      ].map((file) => {
+        const output = path.join(temp, `${file}.o`)
+        execFileSync(file.endsWith('.mm') ? 'clang++' : 'clang', [
+          ...(file.endsWith('.mm') ? ['-std=c++17'] : []),
+          '-c',
+          file.startsWith('macos-capture') ? path.join(__dirname, file) : path.join(source, file),
+          '-o',
+          output,
+          '-isysroot',
+          sdk,
+          '-mmacosx-version-min=13.0',
+          '-fvisibility=hidden',
+          '-fobjc-arc',
+          '-fblocks',
+          `-I${source}`,
+          `-I${include}`,
+          '-DNODE_GYP_MODULE_NAME=ocr_fixture'
+        ])
+        return output
+      })
       const binary = path.join(temp, 'fixture.node')
       execFileSync('clang++', [
         '-bundle',
         '-undefined',
         'dynamic_lookup',
         ...objects,
-        ...['Foundation', 'CoreGraphics', 'Vision', 'ImageIO', 'NaturalLanguage'].flatMap(
-          (name) => ['-framework', name]
-        ),
+        ...[
+          'Foundation',
+          'AppKit',
+          'CoreGraphics',
+          'QuartzCore',
+          'Vision',
+          'ImageIO',
+          'NaturalLanguage'
+        ].flatMap((name) => ['-framework', name]),
         '-o',
         binary
       ])

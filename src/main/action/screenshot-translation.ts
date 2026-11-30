@@ -1,159 +1,92 @@
-import { app, BrowserWindow, Notification, screen, type Display, type Rectangle } from 'electron'
-import { TRANSLATION_MAX_TEXT_LENGTH } from '../../shared/translation'
+import { BrowserWindow, Notification, screen, type Rectangle } from 'electron'
+import {
+  SELECTION_TRANSLATION_INITIAL_HEIGHT,
+  SELECTION_TRANSLATION_WIDTH,
+  TRANSLATION_MAX_TEXT_LENGTH
+} from '../../shared/translation'
 import type { AppRuntime } from '../app-runtime'
-import { captureScreen } from '../ocr/screen-capture'
-import { recognizeScreenshotText } from '../ocr/screenshot-ocr'
-import { resolvePreloadPath, resolveRendererUrl } from '../output-path'
+import { clamp } from '../lib/selection-position'
+import { cancelScreenshotRegion, selectScreenshotRegion } from '../ocr/screenshot-ocr'
+import { resolveRendererUrl } from '../output-path'
+
+type ScreenshotSession = { phase: 'selecting' | 'recognizing'; cancelled: boolean }
 
 /** Owns the screenshot selector, OCR work, and translation handoff. */
 export class ScreenshotTranslationAction {
-  private overlays = new Map<number, { window: BrowserWindow; displayId: number }>()
+  private session: ScreenshotSession | undefined
   private statusWindow: BrowserWindow | undefined
   private statusWindowReady: Promise<boolean> | undefined
   private statusMessagePending = false
-  private busy = false
 
   constructor(private readonly runtime: AppRuntime) {}
 
   dispose(): void {
-    this.closeOverlays()
+    this.cancelSelection()
+    if (this.session) this.session.cancelled = true
     this.closeStatusWindow()
   }
 
   async toggleSelector(): Promise<void> {
-    if (this.overlays.size) {
-      this.closeOverlays()
+    if (this.session) {
+      this.cancelSelection()
       return
     }
-    if (this.busy) return
     this.closeStatusWindow()
-    const pointer = screen.getCursorScreenPoint()
-    const activeDisplay = screen.getDisplayNearestPoint(pointer)
-    const displays = screen.getAllDisplays()
+    const session: ScreenshotSession = { phase: 'selecting', cancelled: false }
+    this.session = session
+    const onDisplayChanged = (): void => this.cancelSelection()
+    screen.on('display-added', onDisplayChanged)
+    screen.on('display-removed', onDisplayChanged)
+    screen.on('display-metrics-changed', onDisplayChanged)
+    let region: Rectangle | undefined
     try {
-      await Promise.all(
-        displays.map(async (display) => {
-          const window = new BrowserWindow({
-            ...display.bounds,
-            show: false,
-            frame: false,
-            transparent: true,
-            backgroundColor: '#00000000',
-            hasShadow: false,
-            resizable: false,
-            movable: false,
-            minimizable: false,
-            maximizable: false,
-            fullscreenable: false,
-            skipTaskbar: true,
-            ...(process.platform === 'darwin'
-              ? { type: 'panel' as const, enableLargerThanScreen: true }
-              : {}),
-            webPreferences: {
-              preload: resolvePreloadPath('screenshot-area.js'),
-              contextIsolation: true,
-              nodeIntegration: false,
-              sandbox: true
-            }
-          })
-          this.overlays.set(window.webContents.id, { window, displayId: display.id })
-          window.setAlwaysOnTop(true, 'screen-saver')
-          if (process.platform === 'darwin') {
-            window.setVisibleOnAllWorkspaces(true, {
-              visibleOnFullScreen: true,
-              skipTransformProcessType: true
-            })
-          }
-          await window.loadURL(resolveRendererUrl('screenshot-area.html'))
-        })
-      )
-      if (!this.overlays.size) return
-      if (process.platform === 'darwin' && app.isHidden()) {
-        const mainWindow = this.runtime.mainWindow
-        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide()
+      const selection = await selectScreenshotRegion(this.runtime.appConfig.load().ocr)
+      if (!selection) return
+      try {
+        if (session.cancelled) return
+        session.phase = 'recognizing'
+        region =
+          process.platform === 'win32'
+            ? screen.screenToDipRect(null, selection.bounds)
+            : selection.bounds
+        await this.showRecognitionProgress(region)
+        if (session.cancelled) return
+        const text = (await selection.recognize()).slice(0, TRANSLATION_MAX_TEXT_LENGTH)
+        if (session.cancelled) return
+        if (!text) throw new Error('没有识别到文字')
+        this.closeStatusWindow()
+        this.runtime.actions.translation.showSelection(text, this.translationPosition(region))
+      } finally {
+        selection.dispose()
       }
-      for (const { window } of this.overlays.values()) {
-        if (!window.isDestroyed()) window.show()
-      }
-      const active = [...this.overlays.values()].find(
-        (entry) => entry.displayId === activeDisplay.id
-      )
-      active?.window.focus()
     } catch (error) {
-      if (!this.overlays.size) return
-      this.closeOverlays()
-      this.notifyError(error)
+      if (!session.cancelled) this.notifyError(error, region)
+    } finally {
+      screen.removeListener('display-added', onDisplayChanged)
+      screen.removeListener('display-removed', onDisplayChanged)
+      screen.removeListener('display-metrics-changed', onDisplayChanged)
+      this.session = undefined
     }
-  }
-
-  closeOverlays(): void {
-    for (const { window } of this.overlays.values()) {
-      if (!window.isDestroyed()) window.destroy()
-    }
-    this.overlays.clear()
-  }
-
-  isOverlaySender(senderId: number): boolean {
-    return this.overlays.has(senderId)
   }
 
   cancelSelection(): void {
-    this.closeOverlays()
+    const session = this.session
+    if (session?.phase !== 'selecting' || session.cancelled) return
+    session.cancelled = true
+    cancelScreenshotRegion()
   }
 
-  completeSelection(senderId: number, local: Rectangle): void {
-    const overlay = this.overlays.get(senderId)
-    if (!overlay || this.busy) return
-    const display = screen.getAllDisplays().find((item) => item.id === overlay.displayId)
-    if (!display || !local || ![local.x, local.y, local.width, local.height].every(Number.isFinite))
-      return
-    const windowBounds = overlay.window.getBounds()
-    const left = Math.max(display.bounds.x, Math.floor(windowBounds.x + local.x))
-    const top = Math.max(display.bounds.y, Math.floor(windowBounds.y + local.y))
-    const right = Math.min(
-      display.bounds.x + display.bounds.width,
-      Math.ceil(windowBounds.x + local.x + local.width)
-    )
-    const bottom = Math.min(
-      display.bounds.y + display.bounds.height,
-      Math.ceil(windowBounds.y + local.y + local.height)
-    )
-    if (right - left < 5 || bottom - top < 5) return
-    const region = { x: left, y: top, width: right - left, height: bottom - top }
-    this.closeOverlays()
-    this.busy = true
-    void this.translateRegion(display, region).finally(() => {
-      this.busy = false
-    })
-  }
-
-  private async translateRegion(display: Display, region: Rectangle): Promise<void> {
-    try {
-      // TODO: Consider using a more robust method to ensure the overlay is removed before capturing, such as waiting for the next animation frame or using a more reliable event.
-      // Let the window compositor remove the selection overlay before capturing.
-      await new Promise((resolve) => setTimeout(resolve, 80))
-      const recognized = await this.recognizePngRegion(display, region)
-      const text = recognized.slice(0, TRANSLATION_MAX_TEXT_LENGTH)
-      if (!text) throw new Error('没有识别到文字')
-      this.closeStatusWindow()
-      this.runtime.actions.translation.showSelection(text, {
-        x: region.x,
-        y: region.y + region.height + 8
-      })
-    } catch (error) {
-      this.notifyError(error, region)
+  private translationPosition(region: Rectangle): { x: number; y: number } {
+    const area = screen.getDisplayMatching(region).workArea
+    const right = area.x + area.width
+    const bottom = area.y + area.height
+    const below = region.y + region.height + 8
+    const height = SELECTION_TRANSLATION_INITIAL_HEIGHT
+    const y = below + height <= bottom ? below : region.y - height - 8
+    return {
+      x: Math.round(clamp(region.x, area.x, right - SELECTION_TRANSLATION_WIDTH)),
+      y: Math.round(clamp(y, area.y, bottom - height))
     }
-  }
-
-  private async recognizePngRegion(display: Display, region: Rectangle): Promise<string> {
-    const config = this.runtime.appConfig.load().ocr
-    const image = await captureScreen({
-      displayId: display.id,
-      region,
-      windowsCaptureEngine: 'captureEngine' in config ? config.captureEngine : undefined
-    })
-    await this.showRecognitionProgress(region)
-    return recognizeScreenshotText(image.data, config)
   }
 
   private async showRecognitionProgress(region: Rectangle): Promise<void> {

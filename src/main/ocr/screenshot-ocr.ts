@@ -1,16 +1,46 @@
-import { recognizeMacText, recognizeWindowsText } from '@dictol/ocr-native'
+import {
+  selectMacScreenshotRegion,
+  selectWindowsScreenshotRegion,
+  type CaptureBounds
+} from '@dictol/ocr-native'
 import { windowsOcrLanguage, type OcrConfig } from '../../shared/ocr-settings'
 import { macOcrLanguages } from './mac-ocr-languages'
 import { screenshotTranslationText } from './ocr-translation'
 
-/** Recognize PNG input using the platform's native OCR and assemble translation text. */
-export async function recognizeScreenshotText(png: Buffer, config?: OcrConfig): Promise<string> {
-  if (process.platform === 'darwin') {
-    const mode = config && 'recognitionMode' in config ? config.recognitionMode : 'accurate'
-    const result = await recognizeMacText(png, macOcrLanguages(mode), mode)
-    return screenshotTranslationText(result.observations)
+export { cancelScreenshotRegion } from '@dictol/ocr-native'
+
+interface ScreenshotSelection {
+  bounds: CaptureBounds
+  recognize: () => Promise<string>
+  dispose: () => void
+}
+
+/** Keep the cropped image native and use the settings from the start of the selection. */
+export async function selectScreenshotRegion(
+  config: OcrConfig
+): Promise<ScreenshotSelection | null> {
+  if ('recognitionMode' in config) {
+    const mode = config.recognitionMode
+    const selected = await selectMacScreenshotRegion()
+    if (!selected) return null
+    return {
+      bounds: selected.bounds,
+      recognize: async () => {
+        const result = await selected.image.recognize(null, macOcrLanguages(mode), mode)
+        return screenshotTranslationText(result.observations)
+      },
+      dispose: () => selected.image.dispose()
+    }
   }
-  const language = config && 'language' in config ? windowsOcrLanguage(config) : undefined
-  const result = await recognizeWindowsText(png, language)
-  return screenshotTranslationText(result.observations)
+  const language = windowsOcrLanguage(config)
+  const selected = await selectWindowsScreenshotRegion(config.captureEngine)
+  if (!selected) return null
+  return {
+    bounds: selected.bounds,
+    recognize: async () => {
+      const result = await selected.image.recognize(null, language)
+      return screenshotTranslationText(result.observations)
+    },
+    dispose: () => selected.image.dispose()
+  }
 }

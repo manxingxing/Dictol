@@ -4,14 +4,13 @@ const path = require('node:path')
 const Module = require('node:module')
 const esbuild = require('esbuild')
 
-async function loadScreenshotOcr(platform, calls) {
+async function loadScreenshotOcr(calls) {
   const root = path.resolve(__dirname, '../..')
   globalThis.__screenshotOcrLanguageCalls = calls
   const result = await esbuild.build({
     entryPoints: [path.join(root, 'src/main/ocr/screenshot-ocr.ts')],
     bundle: true,
     platform: 'node',
-    define: { 'process.platform': JSON.stringify(platform) },
     format: 'cjs',
     write: false,
     plugins: [
@@ -28,7 +27,12 @@ async function loadScreenshotOcr(platform, calls) {
               globalThis.__screenshotOcrLanguageCalls.push(args);
               return { observations: [] };
             };
-            export const recognizeWindowsText = recognize, recognizeMacText = recognize;
+            const select = async (...args) => {
+              globalThis.__screenshotOcrLanguageCalls.push(['select', ...args]);
+              return { bounds: { x: 0, y: 0, width: 50, height: 50 }, image: { recognize } };
+            };
+            export const selectWindowsScreenshotRegion = select, selectMacScreenshotRegion = select;
+            export const cancelScreenshotRegion = () => undefined;
           `,
             loader: 'js'
           }))
@@ -40,30 +44,37 @@ async function loadScreenshotOcr(platform, calls) {
   compiled.filename = path.join(root, 'test-screenshot-language.cjs')
   compiled.paths = module.paths
   compiled._compile(result.outputFiles[0].text, compiled.filename)
-  return compiled.exports.recognizeScreenshotText
+  return compiled.exports.selectScreenshotRegion
 }
 
 for (const platform of ['win32', 'darwin']) {
   test(platform + ' screenshot OCR forwards the platform-specific settings', async () => {
     const calls = []
-    const recognize = await loadScreenshotOcr(platform, calls)
-    const png = Buffer.from('test image')
+    const select = await loadScreenshotOcr(calls)
+    const recognize = async (config) => (await select(config)).recognize()
     try {
       if (platform === 'win32') {
         for (const language of ['system', 'zh-CN', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'de-DE']) {
-          await recognize(png, { engine: 'system', language, captureEngine: 'gdi' })
-          assert.deepEqual(calls.at(-1), [png, language === 'system' ? undefined : language])
+          await recognize({ engine: 'system', language, captureEngine: 'wgc' })
+          assert.deepEqual(calls.slice(-2), [
+            ['select', 'wgc'],
+            [null, language === 'system' ? undefined : language]
+          ])
         }
       } else {
         const accurate = [
-          png,
+          null,
           ['en-US', 'zh-Hans', 'zh-Hant', 'ja-JP', 'fr-FR', 'ko-KR', 'de-DE'],
           'accurate'
         ]
-        await recognize(png)
-        await recognize(png, { engine: 'system', recognitionMode: 'fast' })
-        await recognize(png, { engine: 'system', recognitionMode: 'accurate' })
-        assert.deepEqual(calls, [accurate, [png, ['en-US', 'fr-FR', 'de-DE'], 'fast'], accurate])
+        await recognize({ engine: 'system', recognitionMode: 'fast' })
+        await recognize({ engine: 'system', recognitionMode: 'accurate' })
+        assert.deepEqual(calls, [
+          ['select'],
+          [null, ['en-US', 'fr-FR', 'de-DE'], 'fast'],
+          ['select'],
+          accurate
+        ])
       }
     } finally {
       delete globalThis.__screenshotOcrLanguageCalls

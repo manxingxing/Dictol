@@ -6,6 +6,7 @@ const { tmpdir } = require('node:os')
 const path = require('node:path')
 const esbuild = require('esbuild')
 const sharp = require('sharp')
+const { recognizeMacText, recognizeWindowsText } = require('@dictol/ocr-native')
 
 const root = process.cwd()
 const userData = mkdtempSync(path.join(tmpdir(), 'dictol-screenshot-ocr-'))
@@ -20,7 +21,11 @@ app
   .whenReady()
   .then(async () => {
     const bundled = await esbuild.build({
-      entryPoints: [path.join(root, 'src/main/ocr/screenshot-ocr.ts')],
+      stdin: {
+        contents: `export { screenshotTranslationText } from './src/main/ocr/ocr-translation';
+          export { macOcrLanguages } from './src/main/ocr/mac-ocr-languages';`,
+        resolveDir: root
+      },
       bundle: true,
       platform: 'node',
       format: 'cjs',
@@ -55,7 +60,15 @@ app
     )
       .png()
       .toBuffer()
-    const text = await compiled.exports.recognizeScreenshotText(png)
+    const { macOcrLanguages, screenshotTranslationText } = compiled.exports
+    const recognize = async (mode = 'accurate') => {
+      const result =
+        process.platform === 'darwin'
+          ? await recognizeMacText(png, macOcrLanguages(mode), mode)
+          : await recognizeWindowsText(png)
+      return screenshotTranslationText(result.observations)
+    }
+    const text = await recognize()
     for (const expected of [
       /Hello\s+world/i,
       /中文/,
@@ -69,10 +82,7 @@ app
     }
     console.log(`System OCR: ${text}`)
     if (process.platform === 'darwin') {
-      const fastText = await compiled.exports.recognizeScreenshotText(png, {
-        engine: 'system',
-        recognitionMode: 'fast'
-      })
+      const fastText = await recognize('fast')
       if (
         !/Hello\s+world/i.test(fastText) ||
         /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(fastText)

@@ -49,7 +49,7 @@ flowchart TD
 
 Windows 设置页的 OCR 入口可选择跟随系统、中文（简体）、英语、日语、韩语、法语或德语。悬停查词、AI 语境查词和截图翻译在每次操作开始时读取配置，所有区域识别均使用该语言，不自动切换语言重试。缺少对应 OCR 语言包时报告识别错误。macOS 不显示该设置入口，也不读取或应用该配置。
 
-Windows OCR 设置提供“截屏方案”，可选 GDI、WGC，默认 GDI。悬停查词、AI 语境查词和截图翻译每次操作开始时读取配置，将 engine 逐层传到原生截图实现；区域、显示器和窗口截图均支持指定方案。GDI 与 WGC 不相互回退，失败直接报告错误，也不使用 Electron 截图回退。WGC 每次创建单次会话，取一帧后停止，不维持或复用会话，要求 Windows 10 1903（18362）或以上。普通悬停查词直接使用 BGRA 图像，AI 语境查词使用原生图像句柄，两者均不经过 PNG；截图翻译保留 PNG 接口。macOS 不读取或使用此配置。
+Windows OCR 设置提供“截屏方案”，可选 GDI、WGC，默认 GDI。悬停查词、AI 语境查词和截图翻译每次操作开始时读取配置，将 engine 逐层传到原生截图实现；区域、显示器和窗口截图均支持指定方案。GDI 与 WGC 不相互回退，失败直接报告错误，也不使用 Electron 截图回退。WGC 每次创建单次会话，取一帧后停止，不维持或复用会话，要求 Windows 10 1903（18362）或以上。普通悬停查词直接使用 BGRA 图像，AI 语境查词和截图翻译使用原生图像句柄。macOS 不读取或使用此配置。
 
 ## macOS AI 语境查词
 
@@ -86,33 +86,23 @@ Windows 普通词典悬停仍保留独立的原生截图/OCR 路径及未命中�
 
 AI 路径用 `finally` 释放句柄；GDI 与 WGC 截图后的像素统一由 `Arc<RawFrame>` 管理，不保留截图会话。
 
-## macOS 截图翻译
+## 截图翻译
 
 ```mermaid
 flowchart TD
-    A[确认选区并关闭遮罩] --> B[等待窗口合成器移除遮罩]
-    B --> C[原生区域截图返回 PNG；失败时直接报告错误]
-    C --> D[显示正在识别]
-    D --> E[Vision 识别选区 PNG]
-    E --> F[拼接文本；词典可用时修复英文黏连]
-    F --> G[打开翻译窗口]
+    A[原生抓取每个显示器的一帧] --> B[显示冻结遮罩并框选矩形]
+    B --> C{确认选区}
+    C -- 取消 --> D[释放快照并关闭遮罩]
+    C -- 确认 --> E[从同一帧裁剪并关闭遮罩]
+    E --> F[显示正在识别]
+    F --> G[原生识别裁剪图并释放图像]
+    G --> H[拼接文本并打开翻译窗口]
 ```
 
-截图先于进度窗口，因此无需过滤提示窗。截图翻译使用原生捕获的 PNG，不保留原生图片句柄。
-
-## Windows 截图翻译
-
-```mermaid
-flowchart TD
-    A[确认选区并关闭遮罩] --> B[DIP 转物理坐标；按配置选择 GDI 或单次 WGC]
-    B --> C[显示正在识别]
-    C --> D[Windows OCR 识别选区 PNG]
-    D --> E[拼接文本并按需修复英文黏连]
-    E --> F[打开翻译窗口]
-```
+macOS 用 AppKit 绘制冻结画面，使用现有 ScreenCaptureKit 采集和 Vision OCR。Windows 用 Win32 绘制冻结画面，按配置选择 GDI 或 WGC，再使用 Windows.Media.Ocr。两端都使用实际像素裁剪冻结帧，经主进程传递选区坐标、原生裁剪句柄和识别结果。Windows 选区的屏幕像素坐标在主进程转换成 Electron DIP，以定位识别提示和翻译浮窗。
 
 ## 对照源码
 
 - [悬停入口及 FORCE_OCR](../src/main/ocr/ocr.ts)、[Accessibility 结果处理](../src/main/ocr/accessibility.ts)。
 - [macOS OCR](../src/main/ocr/mac-ocr.ts)、[Windows OCR](../src/main/ocr/win-ocr.ts)、[文本命中与上下文](../src/main/ocr/ocr-text.ts)。
-- [截图翻译](../src/main/action/screenshot-translation.ts)、[识别与文本拼接](../src/main/ocr/screenshot-ocr.ts)、[截图适配](../src/main/ocr/screen-capture.ts)。
+- [截图翻译](../src/main/action/screenshot-translation.ts)、[原生选区与识别适配](../src/main/ocr/screenshot-ocr.ts)、[文本拼接](../src/main/ocr/ocr-translation.ts)。

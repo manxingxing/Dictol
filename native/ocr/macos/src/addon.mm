@@ -1,6 +1,7 @@
 #define NAPI_VERSION 8
 #include <node_api.h>
 #import "capture.h"
+#import "frozen_region.h"
 #import "ocr.h"
 #import <ImageIO/ImageIO.h>
 #include <cmath>
@@ -159,6 +160,80 @@ static napi_value create_image_handle(napi_env env, CGImageRef image) {
         napi_remove_wrap(env, result, &removed); delete static_cast<ImageOwner *>(removed);
         napi_throw_error(env, nullptr, "Could not initialize OCR image handle"); return nullptr;
     }
+    return result;
+}
+
+struct FrozenRegionResult {
+    napi_deferred deferred;
+    CGImageRef image;
+    CGRect bounds;
+    std::string error;
+    ~FrozenRegionResult() { if (image) CGImageRelease(image); }
+};
+
+static void complete_frozen_region(napi_env env, napi_value, void *, void *data) {
+    std::unique_ptr<FrozenRegionResult> result(static_cast<FrozenRegionResult *>(data));
+    if (!env) return;
+    if (!result->error.empty()) {
+        napi_reject_deferred(env, result->deferred, error_value(env, result->error.c_str()));
+        return;
+    }
+    napi_value selection;
+    if (!result->image) {
+        napi_get_null(env, &selection);
+    } else {
+        napi_value image = create_image_handle(env, result->image);
+        if (!image) {
+            napi_value error;
+            napi_get_and_clear_last_exception(env, &error);
+            napi_reject_deferred(env, result->deferred, error);
+            return;
+        }
+        const CGRect rect = result->bounds;
+        napi_value bounds = object(env);
+        set(env, bounds, "x", number(env, rect.origin.x));
+        set(env, bounds, "y", number(env, rect.origin.y));
+        set(env, bounds, "width", number(env, rect.size.width));
+        set(env, bounds, "height", number(env, rect.size.height));
+        selection = object(env);
+        set(env, selection, "bounds", bounds);
+        set(env, selection, "image", image);
+    }
+    napi_resolve_deferred(env, result->deferred, selection);
+}
+
+static napi_value select_screenshot_region(napi_env env, napi_callback_info) {
+    if (![NSThread isMainThread]) {
+        napi_throw_error(env, nullptr, "Screenshot selection requires the Electron main thread");
+        return nullptr;
+    }
+    napi_deferred deferred;
+    napi_value promise;
+    napi_threadsafe_function callback;
+    if (napi_create_promise(env, &deferred, &promise) != napi_ok ||
+        napi_create_threadsafe_function(env, nullptr, nullptr, string(env, "macOS frozen screenshot"),
+            0, 1, nullptr, nullptr, nullptr, complete_frozen_region, &callback) != napi_ok) {
+        napi_throw_error(env, nullptr, "Could not create screenshot selection promise");
+        return nullptr;
+    }
+    napi_unref_threadsafe_function(env, callback);
+    select_frozen_region(^(CGImageRef image, CGRect bounds, NSError *error) {
+        auto *result = new FrozenRegionResult{deferred, image ? CGImageRetain(image) : nullptr,
+            bounds, error ? error.localizedDescription.UTF8String : ""};
+        if (napi_call_threadsafe_function(callback, result, napi_tsfn_nonblocking) != napi_ok) delete result;
+        napi_release_threadsafe_function(callback, napi_tsfn_release);
+    });
+    return promise;
+}
+
+static napi_value cancel_screenshot_region(napi_env env, napi_callback_info) {
+    if (![NSThread isMainThread]) {
+        napi_throw_error(env, nullptr, "Screenshot selection requires the Electron main thread");
+        return nullptr;
+    }
+    cancel_frozen_region();
+    napi_value result;
+    napi_get_undefined(env, &result);
     return result;
 }
 
@@ -455,6 +530,8 @@ static napi_value initialize(napi_env env, napi_value exports) {
         napi_callback callback;
     } callbacks[] = {
         {"hasScreenCapturePermission", permission},
+        {"selectMacScreenshotRegion", select_screenshot_region},
+        {"cancelScreenshotRegion", cancel_screenshot_region},
         {"chineseWordRange", word_range}
     };
     for (const auto &entry : callbacks) {

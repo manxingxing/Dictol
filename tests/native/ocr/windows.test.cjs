@@ -2,6 +2,20 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 
 test(
+  'Windows frozen selector rejects invalid engines before capturing',
+  {
+    skip: process.platform !== 'win32'
+  },
+  async () => {
+    const api = require('../../../native/ocr')
+    await assert.rejects(
+      api.selectWindowsScreenshotRegion('unknown'),
+      /Invalid Windows capture engine/
+    )
+  }
+)
+
+test(
   'Windows capture validates identifiers and regions',
   { skip: process.platform !== 'win32' },
   () => {

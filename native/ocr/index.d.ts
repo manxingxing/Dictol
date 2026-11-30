@@ -160,6 +160,23 @@ export declare function captureWindowsOcrImage(
   engine?: WindowsCaptureEngine
 ): Promise<NativeOcrImage<WindowsOcrResult, string | undefined>>
 
+export interface FrozenScreenshotRegion<Image> {
+  /** Global top-left coordinates, points on macOS and physical pixels on Windows. */
+  bounds: CaptureBounds
+  /** Owns the cropped pixels of the frame shown during selection. Call dispose when finished. */
+  image: Image
+}
+
+/** Open the platform-native selector. A cancelled selection resolves to null. */
+export declare function selectMacScreenshotRegion(): Promise<FrozenScreenshotRegion<MacOcrImage> | null>
+
+export declare function selectWindowsScreenshotRegion(
+  engine: WindowsCaptureEngine
+): Promise<FrozenScreenshotRegion<NativeOcrImage<WindowsOcrResult, string | undefined>> | null>
+
+/** Cancel pending capture or interactive selection. A completed crop has its own lifetime. */
+export declare function cancelScreenshotRegion(): void
+
 export interface WordRange {
   start: number
   length: number

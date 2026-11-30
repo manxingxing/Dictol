@@ -16,6 +16,8 @@ if (!['darwin', 'win32'].includes(process.platform)) {
           'recognizeMacPng',
           'captureAndRecognizeMacText',
           'captureMacOcrImage',
+          'selectMacScreenshotRegion',
+          'cancelScreenshotRegion',
           'chineseWordRange'
         ]
       : [
@@ -27,7 +29,9 @@ if (!['darwin', 'win32'].includes(process.platform)) {
           'getWindowsDisplayBoundsAtPoint',
           'recognizeWindowsText',
           'captureAndRecognizeWindowsText',
-          'captureWindowsOcrImage'
+          'captureWindowsOcrImage',
+          'selectWindowsScreenshotRegion',
+          'cancelScreenshotRegion'
         ]
 
   for (const name of requiredExports) {
@@ -66,13 +70,19 @@ if (!['darwin', 'win32'].includes(process.platform)) {
       parseMacOcr(await image.recognize(region, languages, recognitionMode)),
     dispose: () => image.dispose()
   })
-  const macOcr =
+  const platformOcr =
     process.platform === 'darwin'
       ? {
           recognizeMacText: async (png, languages, recognitionMode) =>
             parseMacOcr(await addon.recognizeMacPng(png, languages, recognitionMode)),
           captureMacOcrImage: async (...args) =>
             wrapMacImage(await addon.captureMacOcrImage(...args)),
+          selectMacScreenshotRegion: async () => {
+            const selected = await addon.selectMacScreenshotRegion()
+            return selected
+              ? { bounds: selected.bounds, image: wrapMacImage(selected.image) }
+              : null
+          },
           captureAndRecognizeMacText: async (
             displayId,
             x,
@@ -94,10 +104,13 @@ if (!['darwin', 'win32'].includes(process.platform)) {
             return { ...parseMacOcr(output.json), width: output.width, height: output.height }
           }
         }
-      : {}
+      : {
+          selectWindowsScreenshotRegion: async (engine) =>
+            (await addon.selectWindowsScreenshotRegion(engine)) ?? null
+        }
   module.exports = {
     ...addon,
-    ...macOcr,
+    ...platformOcr,
     getPermissionStatus,
     openPermissionSettings
   }

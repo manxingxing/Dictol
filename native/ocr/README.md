@@ -68,6 +68,14 @@ content, including due to permissions.
 The application keeps display selection and Electron DIP conversion in the main
 process capture adapters. Native capture errors propagate without Electron fallback.
 
+Screenshot translation opens a native frozen selector through
+`selectMacScreenshotRegion()` or `selectWindowsScreenshotRegion(engine)`. Each
+selector freezes the displays before opening the overlay, then returns either
+`null` on cancellation or `{ bounds, image }` for the crop from the displayed
+frame. `bounds` uses global top-left screen coordinates. Call
+`cancelScreenshotRegion()` to stop selection and dispose the returned image
+after recognition. The selector leaves the pixels in the native addon.
+
 AI context lookup uses `captureMacOcrImage` / `captureWindowsOcrImage` to retain
 one native screenshot and return an image handle with pixel dimensions.
 `image.recognize(region, language)` crops and recognizes raw pixels; `null`

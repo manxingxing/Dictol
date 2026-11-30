@@ -63,6 +63,16 @@ pub struct WindowsOcrImage {
     height: u32,
 }
 
+impl WindowsOcrImage {
+    pub(crate) fn from_frame(frame: RawFrame) -> Self {
+        Self {
+            width: frame.width,
+            height: frame.height,
+            frame: Some(Arc::new(frame)),
+        }
+    }
+}
+
 #[napi]
 impl WindowsOcrImage {
     #[napi(getter)]
@@ -132,21 +142,9 @@ impl Task for RecognizeImageTask {
     type JsValue = WindowsOcrResult;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        let cropped = self.crop.map(|(x, y, width, height)| {
-            let row_bytes = width as usize * 4;
-            let stride = self.frame.width as usize * 4;
-            let mut pixels = vec![0; row_bytes * height as usize];
-            for row in 0..height as usize {
-                let start = (y as usize + row) * stride + x as usize * 4;
-                pixels[row * row_bytes..(row + 1) * row_bytes]
-                    .copy_from_slice(&self.frame.pixels[start..start + row_bytes]);
-            }
-            RawFrame {
-                pixels,
-                width,
-                height,
-            }
-        });
+        let cropped = self
+            .crop
+            .map(|(x, y, width, height)| self.frame.copy_region(x, y, width, height));
         recognize(
             cropped.as_ref().unwrap_or(&self.frame),
             self.language.as_deref(),
@@ -173,11 +171,7 @@ impl Task for CaptureImageTask {
     }
 
     fn resolve(&mut self, _env: Env, frame: Self::Output) -> Result<Self::JsValue> {
-        Ok(WindowsOcrImage {
-            width: frame.width,
-            height: frame.height,
-            frame: Some(Arc::new(frame)),
-        })
+        Ok(WindowsOcrImage::from_frame(frame))
     }
 }
 
