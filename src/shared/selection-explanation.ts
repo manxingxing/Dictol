@@ -29,4 +29,8 @@ export type SelectionExplanationPayload = {
   ocrContext?: string
   ocrExplanation?: OcrAiExplanation
 }
+
+export function supportsSelectionExplanationStar(payload: SelectionExplanationPayload): boolean {
+  return payload.mode !== 'dictionary' || payload.state === 'content'
+}
 import type { OcrAiExplanation } from './ocr'

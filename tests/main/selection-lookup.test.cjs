@@ -125,3 +125,23 @@ test('context results offer dictionary return during loading, success and error'
     assert.match(html, /aria-label="返回词典解释"/)
   }
 })
+
+test('contextual lookup shows the star once it has a word', async () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const { OcrAiExplanation } = await load(
+    'src/renderer/src/selection-explanation/OcrAiExplanation.tsx',
+    { tsconfig: path.join(root, 'tsconfig.web.json') }
+  )
+  const render = (word, state) =>
+    renderToStaticMarkup(
+      React.createElement(OcrAiExplanation, {
+        payload: { mode: 'ocr-ai', requestId: 1, word, state, ocrSentence: 'An example.' }
+      })
+    )
+
+  assert.doesNotMatch(render('', 'loading'), /aria-label="加入默认生词本"/)
+  for (const state of ['loading', 'content', 'error']) {
+    assert.match(render('example', state), /aria-label="加入默认生词本"/)
+  }
+})

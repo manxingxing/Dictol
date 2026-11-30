@@ -2,27 +2,26 @@ import { useEffect, useState } from 'react'
 import { ExternalLink, LoaderCircle, Star } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import type { SelectionExplanationPayload } from '../../../shared/selection-explanation'
+import {
+  supportsSelectionExplanationStar,
+  type SelectionExplanationPayload
+} from '../../../shared/selection-explanation'
 
 type Props = {
   payload: SelectionExplanationPayload
 }
 
-export function ExplanationWordActions({ payload }: Props): React.JSX.Element {
+export function ExplanationStarButton({ payload }: Props): React.JSX.Element | null {
   const [starStatus, setStarStatus] = useState<{ key: string; starred: boolean } | undefined>()
   const [togglingStar, setTogglingStar] = useState(false)
   const wordKey = payload.word.trim()
+  const starSupported = supportsSelectionExplanationStar(payload)
   const starStatusReady = Boolean(wordKey) && starStatus?.key === wordKey
   const isStarred = starStatusReady && starStatus.starred
-  const showStar =
-    payload.mode === 'ai' ? Boolean(wordKey) : payload.state === 'content' || starStatusReady
-  const canToggleStar =
-    starStatusReady && !togglingStar && (payload.mode === 'ai' || payload.state === 'content')
+  const canToggleStar = starStatusReady && !togglingStar && starSupported
 
   useEffect(() => {
-    if (!wordKey || (payload.mode !== 'ai' && payload.state !== 'content') || starStatusReady) {
-      return
-    }
+    if (!wordKey || !starSupported || starStatusReady) return
     let active = true
     void window.dictolSelectionExplanation
       .isStarred(wordKey)
@@ -35,7 +34,7 @@ export function ExplanationWordActions({ payload }: Props): React.JSX.Element {
     return () => {
       active = false
     }
-  }, [payload.mode, payload.state, starStatusReady, wordKey])
+  }, [starSupported, starStatusReady, wordKey])
 
   const toggleStar = async (): Promise<void> => {
     if (!canToggleStar || !starStatus) return
@@ -51,26 +50,32 @@ export function ExplanationWordActions({ payload }: Props): React.JSX.Element {
     }
   }
 
+  if (!wordKey || (!starSupported && !starStatusReady)) return null
+
+  return (
+    <Button
+      aria-label={isStarred ? '取消标星' : '加入默认生词本'}
+      className="no-drag size-7 shrink-0 disabled:opacity-100"
+      disabled={!canToggleStar}
+      onClick={() => void toggleStar()}
+      size="icon"
+      title={isStarred ? '取消标星' : '加入默认生词本'}
+      type="button"
+      variant="ghost"
+    >
+      {togglingStar ? (
+        <LoaderCircle className="animate-spin" />
+      ) : (
+        <Star className={isStarred ? 'fill-amber-400 text-amber-400' : ''} />
+      )}
+    </Button>
+  )
+}
+
+export function ExplanationWordActions({ payload }: Props): React.JSX.Element {
   return (
     <>
-      {showStar && (
-        <Button
-          aria-label={isStarred ? '取消标星' : '加入默认生词本'}
-          className="no-drag size-7 shrink-0 disabled:opacity-100"
-          disabled={!canToggleStar}
-          onClick={() => void toggleStar()}
-          size="icon"
-          title={isStarred ? '取消标星' : '加入默认生词本'}
-          type="button"
-          variant="ghost"
-        >
-          {togglingStar ? (
-            <LoaderCircle className="animate-spin" />
-          ) : (
-            <Star className={isStarred ? 'fill-amber-400 text-amber-400' : ''} />
-          )}
-        </Button>
-      )}
+      <ExplanationStarButton payload={payload} />
       <Button
         aria-label="在主窗口中打开"
         className="no-drag size-7 shrink-0"

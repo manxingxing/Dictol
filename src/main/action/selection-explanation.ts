@@ -5,6 +5,7 @@ import { captureTextUnderCursor } from '../ocr/ocr'
 import type { OcrCapture } from '../ocr/ocr-capture-types'
 import {
   SELECTION_EXPLANATION_MAX_WORD_LENGTH,
+  supportsSelectionExplanationStar,
   type SelectionExplanationDictionary,
   type SelectionExplanationPayload
 } from '../../shared/selection-explanation'
@@ -1244,8 +1245,7 @@ export class SelectionExplanationAction {
     }
     const payload = this.explanationPayload
     if (!payload || payload.word.trim() !== normalizedWord) return undefined
-    if (payload.mode === 'ai') return normalizedWord
-    return payload.mode === 'dictionary' && payload.state === 'content' ? normalizedWord : undefined
+    return supportsSelectionExplanationStar(payload) ? normalizedWord : undefined
   }
 
   acceptsEntrySender(senderId: number): boolean {
