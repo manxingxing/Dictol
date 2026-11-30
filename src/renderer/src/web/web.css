@@ -1,0 +1,107 @@
+@import '@fontsource-variable/ibm-plex-sans/wght.css';
+@import 'tailwindcss';
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-destructive: var(--destructive);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+:root {
+  color-scheme: light dark;
+  --background: #ffffff;
+  --foreground: #252525;
+  --card: #ffffff;
+  --card-foreground: #252525;
+  --primary: #356a4d;
+  --primary-foreground: #f8fbf7;
+  --destructive: #a84d45;
+  --muted: #f4f4f1;
+  --muted-foreground: #6d6d69;
+  --border: #dededb;
+  --border-strong: #cbcbc7;
+  --input: #cbcbc7;
+  --ring: #6d987e;
+  --surface-reading: #f6f6f4;
+  --surface-toolbar: #fcfcfa;
+  --surface-hover: #eeeeea;
+  --surface-pressed: #e5e6e1;
+  --accent-soft: #e3ebe5;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #232323;
+    --foreground: #eeeeeb;
+    --card: #292929;
+    --card-foreground: #eeeeeb;
+    --primary: #8db89a;
+    --primary-foreground: #152019;
+    --destructive: #df8379;
+    --muted: #2d2d2d;
+    --muted-foreground: #a0a09b;
+    --border: #363636;
+    --border-strong: #4a4a4a;
+    --input: #4a4a4a;
+    --ring: #8db89a;
+    --surface-reading: #1b1b1b;
+    --surface-toolbar: #252525;
+    --surface-hover: #303030;
+    --surface-pressed: #3a3a3a;
+    --accent-soft: #263229;
+  }
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    margin: 0;
+  }
+
+  body {
+    background: var(--surface-reading);
+    color: var(--foreground);
+    font-family: 'IBM Plex Sans Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  input[type='search']::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+  }
+}
+
+@keyframes web-loading-bar {
+  0% {
+    width: 35%;
+    transform: translateX(-110%);
+  }
+
+  55% {
+    width: 65%;
+  }
+
+  100% {
+    width: 35%;
+    transform: translateX(300%);
+  }
+}
+
+.web-loading-bar {
+  animation: web-loading-bar 1.1s ease-in-out infinite;
+}

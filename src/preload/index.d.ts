@@ -47,6 +47,7 @@ import type {
   DictionaryNoteWordGroupSearchResult,
   UpdateDictionaryNoteContentRequest
 } from '../shared/dictionary-note'
+import type { WebServerConfig, WebServerStatus } from '../shared/web-server'
 
 declare global {
   interface Window {
@@ -611,6 +612,15 @@ declare global {
           ) => void
         ) => () => void
         onLoadingChanged: (callback: (tabId: string, isLoading: boolean) => void) => () => void
+      }
+      webServer: {
+        getStatus: () => Promise<WebServerStatus | null>
+        saveConfig: (config: WebServerConfig) => Promise<WebServerStatus | null>
+        start: () => Promise<WebServerStatus | null>
+        stop: () => Promise<WebServerStatus | null>
+        restart: () => Promise<WebServerStatus | null>
+        openUrl: (url: string) => Promise<void>
+        onStatusChanged: (callback: (status: WebServerStatus) => void) => () => void
       }
     }
   }

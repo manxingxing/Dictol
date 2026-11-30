@@ -1,4 +1,3 @@
-import { app } from 'electron'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, extname, join } from 'node:path'
@@ -6,8 +5,12 @@ import { dirname, extname, join } from 'node:path'
 export class ResourceCache {
   private readonly rootDirectory: string
 
-  constructor(rootDirectory = join(app.getPath('userData'), 'resource-cache')) {
+  constructor(rootDirectory: string) {
     this.rootDirectory = rootDirectory
+  }
+
+  getRootDirectory(): string {
+    return this.rootDirectory
   }
 
   async read(dictionaryId: number, resourcePath: string, mimeType: string): Promise<Buffer | null> {

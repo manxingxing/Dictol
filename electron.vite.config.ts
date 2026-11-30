@@ -10,13 +10,14 @@ export default defineConfig({
       // SQLite implementation so electron-builder does not ship its unused
       // database drivers.
       externalizeDeps: {
-        exclude: ['drizzle-orm']
+        exclude: ['drizzle-orm', 'hono', '@hono/node-server']
       },
       rollupOptions: {
         input: {
           index: resolve('src/main/index.ts'),
           'dictionary-import-worker': resolve('src/main/dictionary-import-worker.ts'),
-          'wordbook-export-worker': resolve('src/main/wordbook-export-worker.ts')
+          'wordbook-export-worker': resolve('src/main/wordbook-export-worker.ts'),
+          'web-server-worker': resolve('src/main/web-server-worker.ts')
         }
       }
     }
@@ -83,7 +84,8 @@ export default defineConfig({
           'external-excerpt': resolve('src/renderer/external-excerpt.html'),
           'find-bar': resolve('src/renderer/find-bar.html'),
           'custom-css-editor': resolve('src/renderer/custom-css-editor.html'),
-          browse: resolve('src/renderer/browse.html')
+          browse: resolve('src/renderer/browse.html'),
+          web: resolve('src/renderer/web.html')
         }
       }
     },

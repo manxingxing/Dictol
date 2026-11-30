@@ -1,4 +1,5 @@
 import {
+  Globe,
   Info,
   Keyboard,
   Languages,
@@ -19,6 +20,7 @@ const settingsNavigation = [
   { label: '翻译', path: 'translation', icon: Languages },
   { label: 'AI 增强', path: 'ai', icon: Sparkles },
   { label: '朗读', path: 'tts', icon: Volume2 },
+  { label: 'Web 服务', path: 'web-server', icon: Globe },
   { label: '快捷键', path: 'keyboard', icon: Keyboard },
   { label: '关于', path: 'about', icon: Info }
 ]

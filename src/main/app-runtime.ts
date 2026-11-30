@@ -1,5 +1,6 @@
-import { nativeTheme } from 'electron'
+import { app, nativeTheme } from 'electron'
 import type { BrowserWindow } from 'electron'
+import { join } from 'node:path'
 
 import { AppConfigStore, type AppConfig } from './app-config'
 import { TranslationActions } from './action/translation'
@@ -26,6 +27,7 @@ import { WindowManager } from './window-manager'
 import { AdBlockService } from './ad-block-service'
 import { DictionaryIndexManager } from './dictionary-index-manager'
 import { DictionarySearchScope } from './dictionary-search-scope'
+import { WebServerManager } from './web-server-manager'
 import type { DictionaryLayout } from '../shared/dictionary-layout'
 import {
   CLIPBOARD_TRANSLATION_SHORTCUT,
@@ -51,9 +53,12 @@ export class AppRuntime {
   private _mdictResourceManager: MdictResourceManager | undefined
   private mainWindowInitializer: MainWindowInitializer | undefined
   windowManager: WindowManager = new WindowManager()
-  resourceCache: ResourceCache = new ResourceCache()
+  resourceCache: ResourceCache = new ResourceCache(join(app.getPath('userData'), 'resource-cache'))
   builtInLexicon: BuiltInLexiconService | undefined
   appConfig: AppConfigStore = new AppConfigStore()
+  webServerManager: WebServerManager = new WebServerManager(this.appConfig, () =>
+    this.resourceCache.getRootDirectory()
+  )
   aiLookupService: AiLookupService = new AiLookupService(this.appConfig)
   translationService: TranslationService = new TranslationService(this.appConfig)
   selectionHookService: SelectionHookService = new SelectionHookService()
@@ -372,6 +377,7 @@ export class AppRuntime {
     this.trayManager.dispose()
     this.adBlockService.dispose()
     this.windowManager.dispose()
+    this.webServerManager.dispose()
     this.aiLookupService.dispose()
     this.translationService.dispose()
     this._mdictResourceManager?.dispose()

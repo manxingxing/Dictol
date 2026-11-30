@@ -55,6 +55,7 @@ import type {
   TranslationRequest,
   TranslationSaveProviderRequest
 } from '../shared/translation'
+import type { WebServerConfig, WebServerStatus } from '../shared/web-server'
 
 type ReadyDictionary = {
   id: string
@@ -788,6 +789,21 @@ const api = Object.freeze({
       ): void => callback(tabId, isLoading)
       ipcRenderer.on('embed-browser:loading-changed', listener)
       return () => ipcRenderer.removeListener('embed-browser:loading-changed', listener)
+    }
+  }),
+  webServer: Object.freeze({
+    getStatus: (): Promise<WebServerStatus | null> => ipcRenderer.invoke('web-server:get-status'),
+    saveConfig: (config: WebServerConfig): Promise<WebServerStatus | null> =>
+      ipcRenderer.invoke('web-server:save-config', config),
+    start: (): Promise<WebServerStatus | null> => ipcRenderer.invoke('web-server:start'),
+    stop: (): Promise<WebServerStatus | null> => ipcRenderer.invoke('web-server:stop'),
+    restart: (): Promise<WebServerStatus | null> => ipcRenderer.invoke('web-server:restart'),
+    openUrl: (url: string): Promise<void> => ipcRenderer.invoke('web-server:open-url', url),
+    onStatusChanged: (callback: (status: WebServerStatus) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, status: WebServerStatus): void =>
+        callback(status)
+      ipcRenderer.on('web-server:status-changed', listener)
+      return () => ipcRenderer.removeListener('web-server:status-changed', listener)
     }
   })
 })

@@ -28,6 +28,11 @@ import {
 } from './entry-assets'
 import { loadDictionaryResource } from './resource-protocol'
 import { createConcatenatedEntryDocument, rewriteDictionaryCss } from './concatenated-entry'
+import {
+  bytesResponse as buildBytesResponse,
+  stringResponse,
+  textResponse
+} from './http-resource-response'
 
 const AUDIO_SCHEME = 'audio'
 const SOUND_SCHEME = 'sound'
@@ -496,83 +501,13 @@ function validateMethod(request: Request): Response | null {
   })
 }
 
-function stringResponse(request: Request, body: string, contentType: string): Response {
-  return bytesResponse(request, Buffer.from(body), contentType, 'no-store')
-}
-
 function bytesResponse(
   request: Request,
   bytes: Buffer,
   contentType: string,
   cacheControl: string
 ): Response {
-  const headers = new Headers({
-    'accept-ranges': 'bytes',
-    'access-control-allow-origin': '*',
-    'cache-control': cacheControl,
-    'content-type': contentType,
-    'x-content-type-options': 'nosniff'
-  })
-  const range = parseRange(request.headers.get('range'), bytes.length)
-
-  if (range === 'invalid') {
-    headers.set('content-range', `bytes */${bytes.length}`)
-    return new Response(request.method === 'HEAD' ? null : 'Requested range not satisfiable', {
-      status: 416,
-      headers
-    })
-  }
-
-  const start = range?.start ?? 0
-  const end = range?.end ?? Math.max(0, bytes.length - 1)
-  const body = bytes.subarray(start, end + 1)
-  headers.set('content-length', String(body.length))
-  if (range) headers.set('content-range', `bytes ${start}-${end}/${bytes.length}`)
-
-  return new Response(request.method === 'HEAD' ? null : new Uint8Array(body), {
-    status: range ? 206 : 200,
-    headers
-  })
-}
-
-function textResponse(body: string, status: number): Response {
-  return new Response(body, {
-    status,
-    headers: {
-      'cache-control': 'no-store',
-      'content-type': 'text/plain; charset=utf-8',
-      'x-content-type-options': 'nosniff'
-    }
-  })
-}
-
-function parseRange(
-  value: string | null,
-  size: number
-): { start: number; end: number } | 'invalid' | null {
-  if (!value) return null
-  const match = /^bytes=(\d*)-(\d*)$/.exec(value.trim())
-  if (!match || size <= 0 || (!match[1] && !match[2])) return 'invalid'
-
-  if (!match[1]) {
-    const suffixLength = Number(match[2])
-    if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) return 'invalid'
-    return { start: Math.max(0, size - suffixLength), end: size - 1 }
-  }
-
-  const start = Number(match[1])
-  const requestedEnd = match[2] ? Number(match[2]) : size - 1
-  if (
-    !Number.isSafeInteger(start) ||
-    !Number.isSafeInteger(requestedEnd) ||
-    start < 0 ||
-    start >= size ||
-    requestedEnd < start
-  ) {
-    return 'invalid'
-  }
-
-  return { start, end: Math.min(requestedEnd, size - 1) }
+  return buildBytesResponse(request, bytes, contentType, cacheControl, { corsOrigin: '*' })
 }
 
 function requireDBService(runtime: AppRuntime): DBService {

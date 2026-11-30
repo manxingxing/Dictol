@@ -24,6 +24,7 @@ import { WordbookTagController } from './wordbook-tag'
 import { KeyboardController } from './keyboard'
 import { BrowseWordsController } from './browse-words'
 import { TouchBarController } from './touch-bar'
+import { WebServerController } from './web-server'
 
 export const registerIPCHandlers = (appRuntime: AppRuntime): void => {
   const translationController = new TranslationController(appRuntime)
@@ -53,7 +54,8 @@ export const registerIPCHandlers = (appRuntime: AppRuntime): void => {
     new WordbookController(appRuntime),
     new WordbookTagController(appRuntime),
     new BrowseWordsController(appRuntime),
-    new TouchBarController(appRuntime)
+    new TouchBarController(appRuntime),
+    new WebServerController(appRuntime)
   ]
 
   controllers.forEach((controller) => controller.mount())

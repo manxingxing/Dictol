@@ -45,3 +45,12 @@ export function openDrizzleDB(databasePath: string): DictolDB {
   const connection = createDBConnection(databasePath)
   return { db: connection, orm: drizzle(connection, { schema }) }
 }
+
+/** Opens a read-only Drizzle connection for worker threads (WAL readers do not block writers). */
+export function openReadonlyDrizzleDB(databasePath: string): DictolDB {
+  const connection = new BetterSqlite3(databasePath, { readonly: true, fileMustExist: true })
+  connection.pragma('busy_timeout = 5000')
+  connection.pragma('temp_store = MEMORY')
+  connection.pragma('query_only = ON')
+  return { db: connection, orm: drizzle(connection, { schema }) }
+}

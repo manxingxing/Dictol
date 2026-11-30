@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises'
-import { extname, resolve, sep } from 'node:path'
+import { resolve, sep } from 'node:path'
 
 import { getAppRunTime } from './app-runtime'
+import { getMimeType } from './http-resource-response'
 
 const MDD_FILE_CACHE_THRESHOLD = 20n * 1024n
 
@@ -87,64 +88,5 @@ async function readLocalCompanion(directory: string, resourcePath: string): Prom
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error
-  }
-}
-
-function getMimeType(resourcePath: string): string {
-  switch (extname(resourcePath).toLowerCase()) {
-    case '.css':
-      return 'text/css; charset=utf-8'
-    case '.js':
-      return 'text/javascript; charset=utf-8'
-    case '.html':
-    case '.htm':
-      return 'text/html; charset=utf-8'
-    case '.png':
-      return 'image/png'
-    case '.jpg':
-    case '.jpeg':
-      return 'image/jpeg'
-    case '.gif':
-      return 'image/gif'
-    case '.webp':
-      return 'image/webp'
-    case '.svg':
-      return 'image/svg+xml'
-    case '.mp3':
-      return 'audio/mpeg'
-    case '.wav':
-      return 'audio/wav'
-    case '.ogg':
-    case '.oga':
-    case '.opus':
-      // .opus 实际是 Ogg 容器内的 Opus，Chromium 通过 Ogg demuxer 解码
-      return 'audio/ogg'
-    case '.webm':
-    case '.weba':
-      return 'audio/webm'
-    case '.flac':
-      return 'audio/flac'
-    case '.aac':
-      return 'audio/aac'
-    case '.m4a':
-    case '.m4b':
-    case '.m4r':
-    case '.mp4':
-      return 'audio/mp4'
-    case '.spx':
-      // Chromium 无 Speex 解码器，保留仅为兼容旧词典链接
-      return 'audio/x-speex'
-    case '.woff':
-      return 'font/woff'
-    case '.woff2':
-      return 'font/woff2'
-    case '.ttf':
-      return 'font/ttf'
-    case '.otf':
-      return 'font/otf'
-    case '.ini':
-      return 'text/javascript'
-    default:
-      return 'application/octet-stream'
   }
 }

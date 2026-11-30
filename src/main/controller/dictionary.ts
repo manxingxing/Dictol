@@ -1,10 +1,4 @@
-import {
-  dialog,
-  ipcMain,
-  Notification,
-  shell,
-  type IpcMainInvokeEvent
-} from 'electron'
+import { dialog, ipcMain, Notification, shell, type IpcMainInvokeEvent } from 'electron'
 import { dirname, extname, isAbsolute } from 'node:path'
 
 import type {
@@ -176,6 +170,7 @@ export class DictionaryController extends BaseController {
   }
 
   private notifyImportReady = (name: string, indexElapsedMs: number): void => {
+    this.runtime.webServerManager.markNeedsRestart()
     const message = `词典「${name}」导入完成，索引耗时 ${formatElapsedMs(indexElapsedMs)}`
     const mainWindow = this.runtime.mainWindow
     if (mainWindow?.isVisible()) {
@@ -193,6 +188,7 @@ export class DictionaryController extends BaseController {
 
     await this.runtime.dictionaryIndexManager.change(numericId, async () => {
       this.runtime.windowManager.closeBrowseWindowForDictionary(numericId)
+      await this.runtime.webServerManager.releaseDictionary(numericId)
       await this.runtime.mdictResourceManager.close(numericId)
       await this.db.deleteDictionary(dictionaryId)
       await this.runtime.resourceCache.removeDictionary(numericId)
@@ -287,6 +283,10 @@ export class DictionaryController extends BaseController {
       String(this.runtime.selectionDictionaryGroupId) === groupId
     ) {
       throw new Error('该词典组正在用于“取词组”，请先修改取词组后再删除')
+    }
+    const webGroupId = this.runtime.appConfig.load().webServer.dictionaryGroupId
+    if (webGroupId !== undefined && String(webGroupId) === groupId) {
+      throw new Error('该词典组正在用于“Web 服务”，请先修改 Web 服务开放的词典组后再删除')
     }
     await this.db.deleteDictionaryGroup(groupId)
   }

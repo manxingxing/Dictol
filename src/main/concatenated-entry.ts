@@ -23,21 +23,30 @@ export type ConcatenatedEntry = {
   customCss?: string
 }
 
+export type ConcatenatedEntryTarget = 'electron' | 'web'
+
 const DICTIONARY_SCOPE_PREFIX = 'dictol-dictionary'
 const AGGREGATE_BODY_ID = 'dictol-aggregate'
+const WEB_CSS_TRANSFORM_VERSION = '2'
 const DICTIONARY_COLLAPSE_MARKERS =
   '<span class="dictol-dictionary-collapse-marker"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevrons-up-down dictol-dictionary-collapse-marker-expanded" aria-hidden="true"><path d="m6 9 6 6 6-6"/></path></svg><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-right dictol-dictionary-collapse-marker-collapsed" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></span>'
 
 export function createConcatenatedEntryDocument(
   entries: readonly ConcatenatedEntry[],
-  layout: 'vertical' | 'horizontal' = 'vertical'
+  layout: 'vertical' | 'horizontal' = 'vertical',
+  options: { target?: ConcatenatedEntryTarget } = {}
 ): string {
+  const target = options.target ?? 'electron'
   const sections = entries
     .map((entry) => {
       const scopeClass = getDictionaryScopeClass(entry.dictionaryId)
-      const { html, htmlClass, bodyClass } = rewriteDictionaryHtml(entry.html, entry.dictionaryId)
+      const { html, htmlClass, bodyClass } = rewriteDictionaryHtml(
+        entry.html,
+        entry.dictionaryId,
+        target
+      )
       const customCss = entry.customCss
-        ? `<style data-dictionary-custom-css="${entry.dictionaryId}">${escapeStyleContent(rewriteDictionaryCss(entry.customCss, entry.dictionaryId, { inline: true }))}</style>`
+        ? `<style data-dictionary-custom-css="${entry.dictionaryId}">${escapeStyleContent(rewriteDictionaryCss(entry.customCss, entry.dictionaryId, { inline: true, target }))}</style>`
         : ''
       return `<div id="dictol-dictionary-section-${entry.dictionaryId}" class="dictol-dictionary-section dictol-dictionary-section-${entry.dictionaryId} ${escapeHtml(htmlClass)}" data-dictionary-id="${entry.dictionaryId}"><div class="dictol-dictionary-title" data-dictionary-id="${entry.dictionaryId}" aria-controls="dictol-dictionary-${entry.dictionaryId}" aria-expanded="true"><span class="dictol-dictionary-title-name">${escapeHtml(entry.dictionaryName)}</span>${DICTIONARY_COLLAPSE_MARKERS}</div><div id="dictol-dictionary-${entry.dictionaryId}" class="dictol-dictionary-entry ${scopeClass} ${escapeHtml(bodyClass)}" data-dictionary-id="${entry.dictionaryId}">${customCss}${html}</div></div>`
     })
@@ -49,8 +58,9 @@ export function createConcatenatedEntryDocument(
 export function rewriteDictionaryCss(
   css: string,
   dictionaryId: number,
-  options: { inline?: boolean } = {}
+  options: { inline?: boolean; target?: ConcatenatedEntryTarget } = {}
 ): string {
+  const target = options.target ?? 'electron'
   try {
     const root = postcss.parse(css)
 
@@ -59,23 +69,31 @@ export function rewriteDictionaryCss(
       rule.selector = rewriteSelectors(rule.selector, dictionaryId)
     })
     root.walkAtRules('import', (rule) => {
-      rule.params = rewriteCssImportParams(rule.params, options.inline ? dictionaryId : undefined)
+      rule.params = rewriteCssImportParams(
+        rule.params,
+        options.inline ? dictionaryId : undefined,
+        target
+      )
     })
     if (options.inline) {
       root.walkDecls((declaration) => {
         const parsed = valueParser(declaration.value)
         parsed.walk((node) => {
           if (node.type !== 'function' || node.value.toLowerCase() !== 'url') return
-          const target = node.nodes.find(
+          const targetNode = node.nodes.find(
             (child) => child.type !== 'space' && child.type !== 'comment'
           )
-          if (target && (target.type === 'string' || target.type === 'word')) {
-            target.value = rewriteResourceHref(target.value, dictionaryId)
+          if (targetNode && (targetNode.type === 'string' || targetNode.type === 'word')) {
+            targetNode.value = rewriteResourceHref(targetNode.value, dictionaryId, target)
           }
           return false
         })
         declaration.value = parsed.toString()
       })
+    }
+
+    if (target === 'web') {
+      rewriteViewportHeightUnits(root)
     }
 
     return root.toString()
@@ -87,7 +105,8 @@ export function rewriteDictionaryCss(
 
 function rewriteDictionaryHtml(
   html: string,
-  dictionaryId: number
+  dictionaryId: number,
+  target: ConcatenatedEntryTarget
 ): { html: string; htmlClass: string; bodyClass: string } {
   const document = parse(html)
   walkHtmlNode(document, (node) => {
@@ -98,8 +117,14 @@ function rewriteDictionaryHtml(
     if (tagName === 'style') {
       for (const child of node.childNodes) {
         if ('value' in child && child.nodeName === '#text') {
-          child.value = rewriteDictionaryCss(child.value, dictionaryId, { inline: true })
+          child.value = rewriteDictionaryCss(child.value, dictionaryId, { inline: true, target })
         }
+      }
+    }
+    if (target === 'web') {
+      const styleAttr = getAttr(node, 'style')
+      if (styleAttr) {
+        styleAttr.value = rewriteInlineStyleAttribute(styleAttr.value)
       }
     }
     const href = getAttr(node, 'href')
@@ -108,12 +133,24 @@ function rewriteDictionaryHtml(
     if (tagName === 'img') addLazyLoadingToImage(node)
     if (tagName === 'audio') deferAudioDownload(node)
     if ((tagName === 'a' || tagName === 'area') && href) {
-      href.value = rewriteDictionaryHref(href.value, dictionaryId)
+      const rewritten = rewriteDictionaryHref(href.value, dictionaryId, target)
+      href.value = rewritten.href
+      if (rewritten.isAudio && !getAttr(node, 'data-dictol-audio')) {
+        node.attrs.push({ name: 'data-dictol-audio', value: '1' })
+      }
     } else if (src && RESOURCE_SOURCE_TAGS.has(tagName)) {
-      src.value = rewriteResourceHref(src.value.replace(/^[\s"]+|[\s"]+$/g, ''), dictionaryId)
+      src.value = rewriteResourceHref(
+        src.value.replace(/^[\s"]+|[\s"]+$/g, ''),
+        dictionaryId,
+        target
+      )
     } else if (href && tagName === 'link') {
       // 外联 css
-      href.value = rewriteResourceHref(href.value.replace(/^[\s"]+|[\s"]+$/g, ''), dictionaryId)
+      href.value = rewriteResourceHref(
+        href.value.replace(/^[\s"]+|[\s"]+$/g, ''),
+        dictionaryId,
+        target
+      )
     }
   })
 
@@ -130,20 +167,44 @@ function rewriteDictionaryHtml(
   }
 }
 
-function rewriteDictionaryHref(href: string, dictionaryId: number): string {
+function rewriteDictionaryHref(
+  href: string,
+  dictionaryId: number,
+  target: ConcatenatedEntryTarget
+): { href: string; isAudio: boolean } {
   // entry 词条跳转
-  if (/^entry:\/\//i.test(href)) return rewriteEntryHref(href, dictionaryId)
+  if (/^entry:\/\//i.test(href)) {
+    return { href: rewriteEntryHref(href, dictionaryId), isAudio: false }
+  }
 
   // 发音按钮
   if (/^(?:sound|snd|audio):\/\//i.test(href)) {
-    const url = new URL(href)
-    const resourcePath = url.hostname ? `/${url.hostname}${url.pathname}` : url.pathname
-    return `${url.protocol}//dictionary-${dictionaryId}.dictol${resourcePath}${url.search}${url.hash}`
+    try {
+      const url = new URL(href)
+      const resourcePath = url.hostname ? `/${url.hostname}${url.pathname}` : url.pathname
+      if (target === 'web') {
+        const normalizedPath = resourcePath.replace(/^\/+/, '')
+        return {
+          href: `/api/dict/${dictionaryId}/${normalizedPath}${url.search}${url.hash}`,
+          isAudio: true
+        }
+      }
+      return {
+        href: `${url.protocol}//dictionary-${dictionaryId}.dictol${resourcePath}${url.search}${url.hash}`,
+        isAudio: true
+      }
+    } catch {
+      return { href, isAudio: false }
+    }
   }
-  return href
+  return { href, isAudio: false }
 }
 
-function rewriteResourceHref(href: string, dictionaryId: number): string {
+function rewriteResourceHref(
+  href: string,
+  dictionaryId: number,
+  target: ConcatenatedEntryTarget
+): string {
   const trimmed = href.trim()
   if (
     !trimmed ||
@@ -153,16 +214,27 @@ function rewriteResourceHref(href: string, dictionaryId: number): string {
     return href
   }
 
-  // 重写 file://path 为 dictio-entry://dictionary-id.dicto/path，以便于定位资源所属的词典
+  // 重写 file://path 为目标词典资源地址，以便定位资源所属词典
   if (/^file:\/\//i.test(trimmed)) {
     const fullPath = parseNativeDictionaryResourcePath(trimmed, 'file', true)
-    return fullPath ? `${ENTRY_SCHEME}://dictionary-${dictionaryId}.dictol/${fullPath}` : href
+    if (!fullPath) return href
+    if (target === 'web') {
+      return formatWebResourceUrl(fullPath, dictionaryId)
+    }
+    return `${ENTRY_SCHEME}://dictionary-${dictionaryId}.dictol/${fullPath}`
   }
 
   try {
     const url = new URL(trimmed, `dictol-entry://dictionary-${dictionaryId}.dictol/`)
     if (url.pathname.toLowerCase().endsWith('.css')) {
       url.searchParams.set('dictol-aggregate', '1')
+      if (target === 'web') {
+        url.searchParams.set('v', WEB_CSS_TRANSFORM_VERSION)
+      }
+    }
+    if (target === 'web') {
+      const relativePath = url.pathname.replace(/^\/+/, '')
+      return `/api/dict/${dictionaryId}/${relativePath}${url.search}${url.hash}`
     }
     return `${url.protocol}//${url.host}${url.pathname}${url.search}${url.hash}`
   } catch {
@@ -170,16 +242,33 @@ function rewriteResourceHref(href: string, dictionaryId: number): string {
   }
 }
 
-function rewriteCssImportParams(params: string, dictionaryId?: number): string {
+function formatWebResourceUrl(fullPath: string, dictionaryId: number): string {
+  try {
+    const url = new URL(fullPath, 'http://dictol.local/')
+    if (url.pathname.toLowerCase().endsWith('.css')) {
+      url.searchParams.set('dictol-aggregate', '1')
+      url.searchParams.set('v', WEB_CSS_TRANSFORM_VERSION)
+    }
+    return `/api/dict/${dictionaryId}/${url.pathname.replace(/^\/+/, '')}${url.search}${url.hash}`
+  } catch {
+    return `/api/dict/${dictionaryId}/${fullPath.replace(/^\/+/, '')}`
+  }
+}
+
+function rewriteCssImportParams(
+  params: string,
+  dictionaryId: number | undefined,
+  target: ConcatenatedEntryTarget
+): string {
   const parsed = valueParser(params)
-  const target = parsed.nodes.find((node) => node.type !== 'space' && node.type !== 'comment')
+  const targetNode = parsed.nodes.find((node) => node.type !== 'space' && node.type !== 'comment')
   const urlNode =
-    target?.type === 'function' && target.value.toLowerCase() === 'url'
-      ? target.nodes.find((node) => node.type !== 'space' && node.type !== 'comment')
-      : target
+    targetNode?.type === 'function' && targetNode.value.toLowerCase() === 'url'
+      ? targetNode.nodes.find((node) => node.type !== 'space' && node.type !== 'comment')
+      : targetNode
   if (!urlNode || (urlNode.type !== 'string' && urlNode.type !== 'word')) return params
   if (dictionaryId !== undefined) {
-    urlNode.value = rewriteResourceHref(urlNode.value, dictionaryId)
+    urlNode.value = rewriteResourceHref(urlNode.value, dictionaryId, target)
   }
 
   // Keep the original path (including relative segments and origin) intact.
@@ -193,6 +282,9 @@ function rewriteCssImportParams(params: string, dictionaryId?: number): string {
 
   const query = new URLSearchParams(queryIndex < 0 ? '' : withoutHash.slice(queryIndex + 1))
   query.set('dictol-aggregate', '1')
+  if (target === 'web') {
+    query.set('v', WEB_CSS_TRANSFORM_VERSION)
+  }
   urlNode.value = `${path}?${query}${hash}`
   return parsed.toString()
 }
@@ -241,6 +333,58 @@ function isKeyframesRule(rule: postcss.Rule): boolean {
     parent = parent.parent as postcss.Container | undefined
   }
   return false
+}
+
+const VIEWPORT_HEIGHT_UNITS = new Set(['vh', 'svh', 'lvh', 'dvh', 'vb', 'svb', 'lvb', 'dvb'])
+const VIEWPORT_MIN_UNITS = new Set(['vmin', 'svmin', 'lvmin', 'dvmin'])
+const VIEWPORT_MAX_UNITS = new Set(['vmax', 'svmax', 'lvmax', 'dvmax'])
+const HAS_VIEWPORT_HEIGHT_UNIT_RE = /(?:^|[^a-z])(?:[sdl]?v(?:h|b|min|max))\b/i
+
+function rewriteInlineStyleAttribute(styleText: string): string {
+  if (!HAS_VIEWPORT_HEIGHT_UNIT_RE.test(styleText)) return styleText
+  try {
+    const root = postcss.parse(styleText)
+    rewriteViewportHeightUnits(root)
+    return root.toString()
+  } catch {
+    return styleText
+  }
+}
+
+function rewriteViewportHeightUnits(root: postcss.Root): void {
+  root.walkDecls((declaration) => {
+    const rewritten = rewriteViewportHeightUnitsInValue(declaration.value)
+    if (rewritten !== declaration.value) {
+      declaration.value = rewritten
+    }
+  })
+}
+
+function rewriteViewportHeightUnitsInValue(value: string): string {
+  if (!HAS_VIEWPORT_HEIGHT_UNIT_RE.test(value)) return value
+  let changed = false
+  const parsed = valueParser(value)
+  parsed.walk((node) => {
+    if (node.type === 'function' && node.value.toLowerCase() === 'url') {
+      return false
+    }
+    if (node.type !== 'word') return
+    const parsedUnit = valueParser.unit(node.value)
+    if (!parsedUnit) return
+    const unit = parsedUnit.unit.toLowerCase()
+    if (VIEWPORT_HEIGHT_UNITS.has(unit)) {
+      node.value = `calc(${parsedUnit.number} * var(--dictol-vh, 8px))`
+      changed = true
+    } else if (VIEWPORT_MIN_UNITS.has(unit)) {
+      node.value = `min(calc(${parsedUnit.number} * 1vw), calc(${parsedUnit.number} * var(--dictol-vh, 8px)))`
+      changed = true
+    } else if (VIEWPORT_MAX_UNITS.has(unit)) {
+      node.value = `max(calc(${parsedUnit.number} * 1vw), calc(${parsedUnit.number} * var(--dictol-vh, 8px)))`
+      changed = true
+    }
+    return
+  })
+  return changed ? parsed.toString() : value
 }
 
 function getDictionaryScopeClass(dictionaryId: number): string {

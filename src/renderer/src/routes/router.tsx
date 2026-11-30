@@ -20,6 +20,7 @@ import { AppearanceSettingsPage } from '@/pages/settings/AppearanceSettingsPage'
 import { KeyboardSettingsPage } from '@/pages/settings/KeyboardSettingsPage'
 import { TranslationSettingsPage } from '@/pages/settings/TranslationSettingsPage'
 import { TtsSettingsPage } from '@/pages/settings/TtsSettingsPage'
+import { WebServerSettingsPage } from '@/pages/settings/WebServerSettingsPage'
 import { WordCaptureSettingsPage } from '@/pages/settings/WordCaptureSettingsPage'
 import { OcrSettingsPage } from '@/pages/settings/OcrSettingsPage'
 
@@ -74,6 +75,7 @@ export const router = createHashRouter([
           { path: 'translation', element: <TranslationSettingsPage /> },
           { path: 'ai', element: <AiLookupSettingsPage /> },
           { path: 'tts', element: <TtsSettingsPage /> },
+          { path: 'web-server', element: <WebServerSettingsPage /> },
           { path: 'keyboard', element: <KeyboardSettingsPage /> },
           { path: 'about', element: <AboutPage /> }
         ]

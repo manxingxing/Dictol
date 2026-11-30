@@ -1,0 +1,116 @@
+/*
+ * Mobile-first structural refinements for Dictol Web aggregate entry documents.
+ * Follows system prefers-color-scheme via CSS variables, preserves dictionary-owned
+ * typography inside each card, and prevents card-level viewport-height expansion
+ * during ResizeObserver height synchronization.
+ */
+
+:root {
+  color-scheme: light dark;
+  --dictol-vh: 8px;
+  --dictol-web-page-bg: #f6f6f4;
+  --dictol-web-card-bg: #ffffff;
+  --dictol-web-card-border: #dededb;
+  --dictol-web-title-fg: #555652;
+  --dictol-web-text-fg: #252525;
+  --dictol-web-marker-bg: rgba(37, 37, 37, 0.08);
+  --dictol-web-marker-fg: rgba(37, 37, 37, 0.48);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --dictol-web-page-bg: #1b1b1b;
+    --dictol-web-card-bg: #232323;
+    --dictol-web-card-border: #363636;
+    --dictol-web-title-fg: #cacac5;
+    --dictol-web-text-fg: #eeeeeb;
+    --dictol-web-marker-bg: rgba(238, 238, 235, 0.1);
+    --dictol-web-marker-fg: rgba(238, 238, 235, 0.55);
+  }
+}
+
+html,
+body#dictol-aggregate {
+  height: auto !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  background-color: var(--dictol-web-page-bg) !important;
+  color: var(--dictol-web-text-fg);
+  -webkit-text-size-adjust: 100%;
+}
+
+.dictol-concatenated-entry {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 10px 10px calc(84px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 640px) {
+  .dictol-concatenated-entry {
+    padding: 16px 20px calc(88px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.dictol-dictionary-section {
+  height: auto !important;
+  min-height: 0 !important;
+  border: 1px solid var(--dictol-web-card-border) !important;
+  background: var(--dictol-web-card-bg) !important;
+  color: var(--dictol-web-text-fg);
+  box-shadow: none !important;
+  overflow: hidden;
+}
+
+#dictol-aggregate[data-layout='vertical'] .dictol-dictionary-section {
+  margin-bottom: 10px !important;
+  overflow-x: hidden;
+  overflow-y: visible;
+}
+
+.dictol-dictionary-title {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--dictol-web-card-border) !important;
+  color: var(--dictol-web-title-fg) !important;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dictol-dictionary-title.is-collapsed {
+  border-bottom: none !important;
+}
+
+.dictol-dictionary-title-name {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dictol-dictionary-collapse-marker {
+  background: var(--dictol-web-marker-bg) !important;
+  color: var(--dictol-web-marker-fg) !important;
+}
+
+.dictol-dictionary-entry {
+  height: auto !important;
+  min-height: 0 !important;
+  padding: 14px;
+  overflow-x: auto;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+@layer dictol {
+  .dictol-dictionary-entry img,
+  .dictol-dictionary-entry video,
+  .dictol-dictionary-entry iframe {
+    max-width: 100%;
+    height: auto;
+  }
+
+  .dictol-dictionary-entry table {
+    max-width: 100%;
+  }
+}

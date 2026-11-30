@@ -21,6 +21,12 @@ import {
   type TranslationProviderConfig,
   type TranslationProviderKind
 } from '../shared/translation'
+import {
+  DEFAULT_WEB_SERVER_CONFIG,
+  isValidWebServerPort,
+  MAX_WEB_SERVER_AUTH_TOKEN_LENGTH,
+  type WebServerConfig
+} from '../shared/web-server'
 
 export type AppConfig = {
   themeMode: ThemeMode
@@ -47,6 +53,7 @@ export type AppConfig = {
   tts: TtsConfig
   ocr: OcrConfig
   translation: TranslationConfig
+  webServer: WebServerConfig
 }
 
 const DEFAULT_MAC_OCR_CONFIG: MacOcrConfig = { engine: 'system', recognitionMode: 'accurate' }
@@ -108,7 +115,8 @@ const DEFAULT_CONFIG: AppConfig = {
             }
           ]
         : []
-  }
+  },
+  webServer: { ...DEFAULT_WEB_SERVER_CONFIG }
 }
 
 export class AppConfigStore {
@@ -215,6 +223,13 @@ function parseConfig(value: unknown): AppConfig {
     }
     translation?: { targetLanguage?: unknown; providers?: unknown }
     ocr?: Partial<MacOcrConfig & WindowsOcrConfig>
+    webServer?: {
+      port?: unknown
+      allowLan?: unknown
+      dictionaryGroupId?: unknown
+      authEnabled?: unknown
+      authToken?: unknown
+    }
   }
 
   const { recognitionMode, ...windowsOcr } = candidate.ocr ?? {}
@@ -336,7 +351,8 @@ function parseConfig(value: unknown): AppConfig {
         ? (candidate.translation?.targetLanguage as TranslationConfig['targetLanguage'])
         : DEFAULT_CONFIG.translation.targetLanguage,
       providers: normalizeTranslationProviders(candidate.translation?.providers)
-    }
+    },
+    webServer: normalizeWebServerConfig(candidate.webServer)
   }
 }
 
@@ -369,7 +385,35 @@ function cloneConfig(config: AppConfig): AppConfig {
         ...provider,
         options: { ...provider.options }
       }))
-    }
+    },
+    webServer: { ...config.webServer }
+  }
+}
+
+function normalizeWebServerConfig(
+  value:
+    | {
+        port?: unknown
+        allowLan?: unknown
+        dictionaryGroupId?: unknown
+        authEnabled?: unknown
+        authToken?: unknown
+      }
+    | undefined
+): WebServerConfig {
+  const authToken =
+    typeof value?.authToken === 'string'
+      ? value.authToken.trim().slice(0, MAX_WEB_SERVER_AUTH_TOKEN_LENGTH)
+      : DEFAULT_WEB_SERVER_CONFIG.authToken
+  const authEnabled =
+    typeof value?.authEnabled === 'boolean' && value.authEnabled && Boolean(authToken)
+  return {
+    port: isValidWebServerPort(value?.port) ? value.port : DEFAULT_WEB_SERVER_CONFIG.port,
+    allowLan:
+      typeof value?.allowLan === 'boolean' ? value.allowLan : DEFAULT_WEB_SERVER_CONFIG.allowLan,
+    dictionaryGroupId: normalizeDictionaryGroupId(value?.dictionaryGroupId),
+    authEnabled,
+    authToken
   }
 }
 
