@@ -8,8 +8,17 @@ static BOOL secure;
 static BOOL multiple;
 static BOOL range_supported = YES;
 static BOOL marker_selection;
+static BOOL document_range_supported;
+static BOOL paragraph_supported = YES;
 static BOOL backwards;
 static CFRange paragraph;
+static CFStringRef element_role = kAXTextAreaRole;
+static CFStringRef block_role;
+static AXUIElementRef block_node;
+static AXUIElementRef sibling_node;
+static AXUIElementRef selected_node;
+static CFRange node_range;
+static BOOL marker_node_supported;
 
 static AXTextMarkerRef text_marker(CFIndex offset) {
     return AXTextMarkerCreate(NULL, (const UInt8 *)&offset, sizeof(offset));
@@ -32,9 +41,36 @@ static AXTextMarkerRangeRef marker_range(CFIndex start, CFIndex end) {
 
 static AXError selection_attribute(AXUIElementRef element, CFStringRef attribute, CFTypeRef *value) {
     *value = NULL;
-    if (CFEqual(attribute, kAXSubroleAttribute) && secure) {
+    if (block_node && (element == selected_node || element == sibling_node || element == block_node)) {
+        BOOL selected_first = node_range.location == paragraph.location;
+        if (CFEqual(attribute, kAXRoleAttribute)) {
+            *value = CFRetain(element == block_node ? block_role : kAXStaticTextRole);
+        } else if (element == selected_node && !marker_selection && CFEqual(attribute, kAXSelectedTextRangeAttribute)) {
+            CFRange local = CFRangeMake(selected.location - node_range.location, selected.length);
+            *value = AXValueCreate(kAXValueCFRangeType, &local);
+        } else if (element == selected_node && CFEqual(attribute, kAXParentAttribute)) {
+            *value = CFRetain(block_node);
+        } else if (element == block_node && CFEqual(attribute, kAXChildrenAttribute)) {
+            const void *children[] = {selected_first ? selected_node : sibling_node,
+                                      selected_first ? sibling_node : selected_node};
+            *value = CFArrayCreate(NULL, children, 2, &kCFTypeArrayCallBacks);
+        } else if (CFEqual(attribute, kAXValueAttribute) && element != block_node) {
+            CFRange text_range = node_range;
+            if (element == sibling_node) {
+                CFIndex end = node_range.location + node_range.length;
+                text_range = selected_first ? CFRangeMake(end, paragraph.location + paragraph.length - end)
+                                            : CFRangeMake(paragraph.location, node_range.location - paragraph.location);
+            }
+            NSString *text = [sample substringWithRange:NSMakeRange(text_range.location, text_range.length)];
+            *value = CFBridgingRetain(text);
+        }
+        return *value ? kAXErrorSuccess : kAXErrorAttributeUnsupported;
+    }
+    if (CFEqual(attribute, kAXRoleAttribute)) {
+        *value = CFRetain(element_role);
+    } else if (CFEqual(attribute, kAXSubroleAttribute) && secure) {
         *value = CFRetain(CFSTR("AXSecureTextField"));
-    } else if (CFEqual(attribute, kAXSelectedTextRangeAttribute) && !marker_selection) {
+    } else if (CFEqual(attribute, kAXSelectedTextRangeAttribute) && (!marker_selection || document_range_supported)) {
         *value = AXValueCreate(kAXValueCFRangeType, &selected);
     } else if (CFEqual(attribute, kAXSelectedTextMarkerRangeAttribute) && marker_selection) {
         CFIndex start = selected.location;
@@ -56,10 +92,22 @@ static AXError selection_parameter(AXUIElementRef element, CFStringRef attribute
                                     CFTypeRef parameter, CFTypeRef *value) {
     *value = NULL;
     if (marker_selection) {
-        if (CFEqual(attribute, kAXPreviousParagraphStartTextMarkerForTextMarkerParameterizedAttribute)) {
-            *value = text_marker(paragraph.location);
-        } else if (CFEqual(attribute, kAXNextParagraphEndTextMarkerForTextMarkerParameterizedAttribute)) {
-            *value = text_marker(paragraph.location + paragraph.length);
+        if (CFEqual(attribute, kAXPreviousTextMarkerForTextMarkerParameterizedAttribute)) {
+            CFIndex offset = marker_offset((AXTextMarkerRef)parameter);
+            if (offset > 0) *value = text_marker(offset - 1);
+        } else if (paragraph_supported &&
+                   CFEqual(attribute, kAXParagraphTextMarkerRangeForTextMarkerParameterizedAttribute)) {
+            CFIndex offset = marker_offset((AXTextMarkerRef)parameter);
+            CFIndex end = paragraph.location + paragraph.length;
+            *value = offset < end ? marker_range(paragraph.location, end) : marker_range(end, sample.length);
+        } else if (CFEqual(attribute, kAXUIElementForTextMarkerParameterizedAttribute) && marker_node_supported) {
+            CFIndex offset = marker_offset((AXTextMarkerRef)parameter);
+            if (offset >= node_range.location && offset < node_range.location + node_range.length) {
+                *value = CFRetain(selected_node);
+            }
+        } else if (CFEqual(attribute, kAXTextMarkerRangeForUIElementParameterizedAttribute) &&
+                   parameter == selected_node) {
+            *value = marker_range(node_range.location, node_range.location + node_range.length);
         } else if (CFEqual(attribute, kAXTextMarkerRangeForUnorderedTextMarkersParameterizedAttribute)) {
             CFArrayRef markers = (CFArrayRef)parameter;
             CFIndex first = marker_offset((AXTextMarkerRef)CFArrayGetValueAtIndex(markers, 0));
@@ -88,7 +136,8 @@ static AXError selection_parameter(AXUIElementRef element, CFStringRef attribute
     }
     CFRange range;
     AXValueGetValue((AXValueRef)parameter, kAXValueCFRangeType, &range);
-    *value = CFBridgingRetain([sample substringWithRange:NSMakeRange(range.location, range.length)]);
+    CFIndex start = element == selected_node ? node_range.location + range.location : range.location;
+    *value = CFBridgingRetain([sample substringWithRange:NSMakeRange(start, range.length)]);
     return kAXErrorSuccess;
 }
 
@@ -133,6 +182,7 @@ int main(void) { @autoreleasepool {
     second = [sample rangeOfString:@"world" options:NSBackwardsSearch];
     selected = CFRangeMake(second.location, second.length);
     paragraph = CFRangeMake(9, sample.length - 9);
+    element_role = CFSTR("AXWebArea");
     marker_selection = YES;
     for (int direction = 0; direction < 2; direction++) {
         backwards = direction == 1;
@@ -158,6 +208,74 @@ int main(void) { @autoreleasepool {
               [result[@"start"] unsignedIntegerValue] == 0, @"use the side within the read limit");
     selected = CFRangeMake(5000, 0);
     NSCAssert(selection_context(element, &blocked) == nil, @"caret without selection");
+
+    block_node = AXUIElementCreateApplication(2001);
+    sibling_node = AXUIElementCreateApplication(2002);
+    selected_node = AXUIElementCreateApplication(2003);
+    block_role = CFSTR("AXHeading");
+    NSString *heading = @"😀 A shared\ntext boundary";
+    NSString *heading_context = @"😀 A shared text boundary";
+    sample = [heading stringByAppendingString:@"More body text."];
+    NSRange word = [heading rangeOfString:@"boundary"];
+    paragraph = CFRangeMake(0, heading.length);
+    selected = CFRangeMake(word.location, word.length);
+    node_range = paragraph;
+    marker_node_supported = YES;
+    DictolTextMatch *hover = matched_word(selected_node, heading, word.location, word, CGRectZero);
+    hover.role = @"AXStaticText";
+    NSDictionary *hover_result = finish_text_match(hover, YES);
+    result = selection_context(element, &blocked);
+    NSCAssert([result[@"text"] isEqualToString:heading_context] &&
+              [result[@"text"] isEqualToString:hover_result[@"text"]] &&
+              [result[@"start"] isEqual:hover_result[@"offset"]] &&
+              [result[@"end"] unsignedIntegerValue] == heading.length,
+              @"selection and hover stay in the same heading text node");
+    marker_selection = NO;
+    NSCAssert([selection_context(selected_node, &blocked) isEqualToDictionary:result],
+              @"a node-local numeric selection uses the same heading context");
+    marker_selection = YES;
+    NSRange wrapped = [heading rangeOfString:@"shared\ntext"];
+    selected = CFRangeMake(wrapped.location, wrapped.length);
+    result = selection_context(element, &blocked);
+    NSCAssert([result[@"text"] isEqualToString:heading] &&
+              [result[@"start"] unsignedIntegerValue] == wrapped.location &&
+              [result[@"end"] unsignedIntegerValue] == NSMaxRange(wrapped),
+              @"normalization preserves line breaks inside the actual selection");
+
+    // The selection begins in one inline node and ends in its sibling.
+    block_role = kAXGroupRole;
+    node_range = CFRangeMake(0, word.location);
+    NSRange phrase = [heading rangeOfString:@"text boundary"];
+    selected = CFRangeMake(phrase.location, phrase.length);
+    result = selection_context(element, &blocked);
+    NSCAssert([result[@"text"] isEqualToString:heading_context] &&
+              [result[@"start"] unsignedIntegerValue] == phrase.location &&
+              [result[@"end"] unsignedIntegerValue] == NSMaxRange(phrase),
+              @"marker prefix maps the complete selection across adjacent inline nodes");
+
+    marker_node_supported = NO;
+    selected = CFRangeMake(word.location, word.length);
+    result = selection_context(element, &blocked);
+    NSCAssert([result[@"text"] isEqualToString:heading] &&
+              [result[@"end"] unsignedIntegerValue] == heading.length,
+              @"paragraph fallback stays inside a heading when the selection ends at its boundary");
+    selected = paragraph;
+    document_range_supported = YES;
+    result = selection_context(element, &blocked);
+    NSCAssert([result[@"text"] isEqualToString:heading],
+              @"a complete paragraph selection does not fall back to flattened document text");
+    paragraph_supported = NO;
+    selected = CFRangeMake(word.location, word.length);
+    result = selection_context(element, &blocked);
+    NSCAssert([result[@"text"] isEqualToString:[heading substringWithRange:word]] &&
+              [result[@"start"] unsignedIntegerValue] == 0,
+              @"a verified selection with no paragraph bounds does not use the flattened document");
+    marker_selection = NO;
+    NSCAssert(selection_context(element, &blocked) == nil,
+              @"a document's numeric range alone cannot identify its context boundaries");
+    CFRelease(selected_node);
+    CFRelease(sibling_node);
+    CFRelease(block_node);
     CFRelease(element);
     NSLog(@"AX selection context scenarios passed");
 } return 0; }

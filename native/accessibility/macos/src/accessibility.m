@@ -494,6 +494,8 @@ static DictolTextMatch *text_in_descendants(AXUIElementRef element, CGPoint poin
     return nil;
 }
 
+static const NSUInteger max_inline_context_length = 8192;
+
 // Flatten inline text in order, keeping unsupported nodes as boundaries.
 static BOOL append_inline_text(AXUIElementRef element, AXUIElementRef target, NSString *target_text,
                                NSMutableArray *parts, NSUInteger depth, NSUInteger *visited,
@@ -504,13 +506,14 @@ static BOOL append_inline_text(AXUIElementRef element, AXUIElementRef target, NS
     }
     NSString *role = string_attribute(element, kAXRoleAttribute);
     if ([role isEqualToString:@"AXStaticText"]) {
-        NSString *value = CFEqual(element, target) ? target_text : string_attribute(element, kAXValueAttribute);
+        BOOL is_target = CFEqual(element, target);
+        NSString *value = is_target ? target_text : normalize_static_text(string_attribute(element, kAXValueAttribute));
         if (!value) {
             [parts addObject:[NSNull null]];
             return YES;
         }
-        if (CFEqual(element, target)) *target_index = parts.count;
-        [parts addObject:normalize_static_text(value)];
+        if (is_target) *target_index = parts.count;
+        [parts addObject:value];
         return YES;
     }
     if ([role isEqualToString:@"AXLineBreak"]) {
@@ -549,13 +552,21 @@ static BOOL append_inline_text(AXUIElementRef element, AXUIElementRef target, NS
     return complete;
 }
 
+// Normalize static text as in hover lookups, preserving the exact selected span.
+static NSString *normalize_static_context(NSString *text, NSUInteger offset, NSUInteger selected_length) {
+    NSString *normalized = normalize_static_text(text);
+    if (!selected_length || [normalized isEqualToString:text]) return normalized;
+    NSRange range = NSMakeRange(offset, MIN(selected_length, text.length - offset));
+    return [normalized stringByReplacingCharactersInRange:range withString:[text substringWithRange:range]];
+}
+
 // Expand style groups up to the nearest enclosing container, then retain the
 // contiguous text around the hit without crossing unsupported nodes.
-static NSDictionary *with_inline_context(AXUIElementRef target, NSDictionary *result, NSString *value) {
-    NSString *target_text = normalize_static_text(value);
-    if (!target_text || ![target_text isEqualToString:result[@"text"]]) return result;
-    NSUInteger target_offset = [result[@"offset"] unsignedIntegerValue];
-    if (target_offset >= target_text.length) return result;
+static void expand_inline_context(AXUIElementRef target, NSString **text, NSUInteger *offset,
+                                  NSUInteger selected_length) {
+    NSString *target_text = normalize_static_context(*text, *offset, selected_length);
+    *text = target_text;
+    if (*offset >= target_text.length || target_text.length > max_inline_context_length) return;
 
     AXUIElementRef root = target;
     CFRetain(root);
@@ -573,38 +584,34 @@ static NSDictionary *with_inline_context(AXUIElementRef target, NSDictionary *re
     }
     if (CFEqual(root, target)) {
         CFRelease(root);
-        return result;
+        return;
     }
     NSMutableArray *parts = [NSMutableArray array];
     NSUInteger visited = 0, target_index = NSNotFound;
     append_inline_text(root, target, target_text, parts, 0, &visited, &target_index);
     CFRelease(root);
-    if (target_index == NSNotFound || target_text.length > 8192) return result;
+    if (target_index == NSNotFound) return;
 
     NSUInteger start = target_index, end = target_index + 1, length = target_text.length;
     while (start > 0 && [parts[start - 1] isKindOfClass:[NSString class]]) {
         NSString *part = parts[start - 1];
-        if (part.length > 8192 - length) break;
+        if (part.length > max_inline_context_length - length) break;
         length += part.length;
         start--;
     }
     while (end < parts.count && [parts[end] isKindOfClass:[NSString class]]) {
         NSString *part = parts[end];
-        if (part.length > 8192 - length) break;
+        if (part.length > max_inline_context_length - length) break;
         length += part.length;
         end++;
     }
-    NSMutableString *text = [NSMutableString string];
-    NSUInteger offset = target_offset;
+    NSMutableString *combined = [NSMutableString string];
     for (NSUInteger index = start; index < end; index++) {
         NSString *part = parts[index];
-        if (index < target_index) offset += part.length;
-        [text appendString:part];
+        if (index < target_index) *offset += part.length;
+        [combined appendString:part];
     }
-    NSMutableDictionary *combined = [result mutableCopy];
-    combined[@"text"] = text;
-    combined[@"offset"] = @(offset);
-    return combined;
+    *text = combined;
 }
 
 // Build the public result only after a word and its geometry have been validated.
@@ -622,12 +629,17 @@ static NSDictionary *finish_text_match(DictolTextMatch *match, BOOL include_cont
             offset -= start;
         }
     }
-    BOOL is_static = [match.role isEqualToString:@"AXStaticText"];
+    if ([match.role isEqualToString:@"AXStaticText"]) {
+        if (text.length == match.text.length) {
+            expand_inline_context((__bridge AXUIElementRef)match.element, &text, &offset, 0);
+        } else {
+            text = normalize_static_text(text);
+        }
+    }
     NSMutableDictionary *result = [word mutableCopy];
-    result[@"text"] = is_static ? normalize_static_text(text) : text;
+    result[@"text"] = text;
     result[@"offset"] = @(offset);
-    return is_static ? with_inline_context((__bridge AXUIElementRef)match.element,
-                                           result, match.text) : result;
+    return result;
 }
 
 // One attempt can request a fresh hit test before searching descendants.
@@ -787,7 +799,17 @@ int dictol_read_mac_accessible_text(double x, double y, int include_context,
 static const CFIndex selection_max_length = 200;
 static const CFIndex selection_context_side_limit = 4096;
 
-static NSDictionary *selection_context_for_range(AXUIElementRef element) {
+static NSDictionary *selection_result(NSString *text, NSUInteger offset, NSUInteger length) {
+    NSUInteger start = offset > selection_context_side_limit ? offset - selection_context_side_limit : 0;
+    NSUInteger end = MIN(text.length, offset + length + selection_context_side_limit);
+    if (start > 0 || end < text.length) {
+        text = [text substringWithRange:NSMakeRange(start, end - start)];
+        offset -= start;
+    }
+    return @{ @"text": text, @"start": @(offset), @"end": @(offset + length) };
+}
+
+static NSDictionary *selection_context_for_range(AXUIElementRef element, BOOL is_static) {
     CFTypeRef value = NULL;
     AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute, &value);
     CFRange selected = CFRangeMake(0, 0);
@@ -828,8 +850,19 @@ static NSDictionary *selection_context_for_range(AXUIElementRef element) {
         }
     }
     NSUInteger offset = selected.location - start;
-    NSDictionary *result = text.length >= offset + selected.length && text.length > (NSUInteger)selected.length
-        ? @{ @"text": text, @"start": @(offset), @"end": @(offset + selected.length) } : nil;
+    NSDictionary *result = nil;
+    if (text.length >= offset + selected.length) {
+        if (is_static) {
+            if (start == 0 && text.length == (NSUInteger)count) {
+                expand_inline_context(element, &text, &offset, selected.length);
+            } else {
+                text = normalize_static_context(text, offset, selected.length);
+            }
+        }
+        if (is_static || text.length > (NSUInteger)selected.length) {
+            result = selection_result(text, offset, selected.length);
+        }
+    }
     if (text_value) CFRelease(text_value);
     return result;
 }
@@ -844,20 +877,55 @@ static id marker_parameter(AXUIElementRef element, CFStringRef attribute, CFType
 static NSString *bounded_marker_text(AXUIElementRef element, AXTextMarkerRangeRef range,
                                      CFIndex limit) {
     id length = marker_parameter(element, kAXLengthForTextMarkerRangeParameterizedAttribute, range);
-    if (![length isKindOfClass:NSNumber.class] || [length integerValue] <= 0 ||
+    if (![length isKindOfClass:NSNumber.class] || [length integerValue] < 0 ||
         [length integerValue] > limit) return nil;
+    if ([length integerValue] == 0) return @"";
     id text = marker_parameter(element, kAXStringForTextMarkerRangeParameterizedAttribute, range);
     return [text isKindOfClass:NSString.class] && [text length] <= (NSUInteger)limit ? text : nil;
 }
 
+// Map the start marker into the text node using the provider's actual prefix.
+static NSDictionary *selection_context_for_marker_node(AXUIElementRef element, id start,
+                                                       NSString *selected) {
+    id target = marker_parameter(element, kAXUIElementForTextMarkerParameterizedAttribute,
+                                 (__bridge CFTypeRef)start);
+    if (!target || CFGetTypeID((__bridge CFTypeRef)target) != AXUIElementGetTypeID()) return nil;
+    AXUIElementRef node = (__bridge AXUIElementRef)target;
+    if (![string_attribute(node, kAXRoleAttribute) isEqualToString:@"AXStaticText"]) return nil;
+    NSString *text = string_attribute(node, kAXValueAttribute);
+    if (!text.length || text.length > max_inline_context_length) return nil;
+    id node_range = marker_parameter(element, kAXTextMarkerRangeForUIElementParameterizedAttribute, node);
+    if (!node_range || CFGetTypeID((__bridge CFTypeRef)node_range) != AXTextMarkerRangeGetTypeID()) return nil;
+    AXTextMarkerRef node_start = AXTextMarkerRangeCopyStartMarker((__bridge AXTextMarkerRangeRef)node_range);
+    if (!node_start) return nil;
+    AXTextMarkerRangeRef prefix_range = AXTextMarkerRangeCreate(NULL, node_start, (__bridge AXTextMarkerRef)start);
+    CFRelease(node_start);
+    if (!prefix_range) return nil;
+    NSString *prefix = bounded_marker_text(element, prefix_range, text.length);
+    CFRelease(prefix_range);
+    if (!prefix || prefix.length >= text.length || ![text hasPrefix:prefix]) return nil;
+
+    NSUInteger offset = prefix.length;
+    expand_inline_context((__bridge AXUIElementRef)target, &text, &offset, selected.length);
+    if (selected.length > text.length - offset ||
+        ![[text substringWithRange:NSMakeRange(offset, selected.length)] isEqualToString:selected]) return nil;
+    return selection_result(text, offset, selected.length);
+}
+
 static NSString *marker_context_side(AXUIElementRef element, AXTextMarkerRef edge, BOOL before) {
-    CFStringRef attribute = before ? kAXPreviousParagraphStartTextMarkerForTextMarkerParameterizedAttribute
-                                   : kAXNextParagraphEndTextMarkerForTextMarkerParameterizedAttribute;
-    id boundary = marker_parameter(element, attribute, edge);
-    if (!boundary || CFGetTypeID((__bridge CFTypeRef)boundary) != AXTextMarkerGetTypeID()) return nil;
-    AXTextMarkerRangeRef range = AXTextMarkerRangeCreate(NULL,
-                                                       before ? (__bridge AXTextMarkerRef)boundary : edge,
-                                                       before ? edge : (__bridge AXTextMarkerRef)boundary);
+    // An exclusive end can already point at the following paragraph.
+    id inside = before ? (__bridge id)edge
+        : marker_parameter(element, kAXPreviousTextMarkerForTextMarkerParameterizedAttribute, edge);
+    if (!inside || CFGetTypeID((__bridge CFTypeRef)inside) != AXTextMarkerGetTypeID()) return nil;
+    id paragraph = marker_parameter(element, kAXParagraphTextMarkerRangeForTextMarkerParameterizedAttribute,
+                                    (__bridge CFTypeRef)inside);
+    if (!paragraph || CFGetTypeID((__bridge CFTypeRef)paragraph) != AXTextMarkerRangeGetTypeID()) return nil;
+    AXTextMarkerRef boundary = before
+        ? AXTextMarkerRangeCopyStartMarker((__bridge AXTextMarkerRangeRef)paragraph)
+        : AXTextMarkerRangeCopyEndMarker((__bridge AXTextMarkerRangeRef)paragraph);
+    if (!boundary) return nil;
+    AXTextMarkerRangeRef range = AXTextMarkerRangeCreate(NULL, before ? boundary : edge, before ? edge : boundary);
+    CFRelease(boundary);
     if (!range) return nil;
     NSString *text = bounded_marker_text(element, range, selection_context_side_limit);
     CFRelease(range);
@@ -886,11 +954,14 @@ static NSDictionary *selection_context_for_markers(AXUIElementRef element) {
     id start = CFBridgingRelease(AXTextMarkerRangeCopyStartMarker((__bridge AXTextMarkerRangeRef)ordered));
     id end = CFBridgingRelease(AXTextMarkerRangeCopyEndMarker((__bridge AXTextMarkerRangeRef)ordered));
     if (!start || !end) return nil;
+    NSDictionary *node_context = selection_context_for_marker_node(element, start, selected);
+    if (node_context) return node_context;
     NSString *before = marker_context_side(element, (__bridge AXTextMarkerRef)start, YES);
     NSString *after = marker_context_side(element, (__bridge AXTextMarkerRef)end, NO);
-    if (!before.length && !after.length) return nil;
+    // A verified selection can be returned by itself when its paragraph bounds are unavailable.
+    // This keeps callers from retrying the same selection against a flattened document value.
     NSString *text = [NSString stringWithFormat:@"%@%@%@", before ?: @"", selected, after ?: @""];
-    return @{ @"text": text, @"start": @(before.length), @"end": @(before.length + selected.length) };
+    return selection_result(text, before.length, selected.length);
 }
 
 static NSDictionary *selection_context(AXUIElementRef element, BOOL *blocked) {
@@ -902,7 +973,13 @@ static NSDictionary *selection_context(AXUIElementRef element, BOOL *blocked) {
                CFArrayGetCount((CFArrayRef)ranges) > 1;
     if (ranges) CFRelease(ranges);
     if (*blocked) return nil;
-    return selection_context_for_range(element) ?: selection_context_for_markers(element);
+    NSString *role = string_attribute(element, kAXRoleAttribute);
+    if (is_text_role(role)) {
+        return selection_context_for_range(element, [role isEqualToString:@"AXStaticText"])
+            ?: selection_context_for_markers(element);
+    }
+    // A container's flattened character range does not identify inline or block boundaries.
+    return selection_context_for_markers(element);
 }
 
 int dictol_read_mac_accessible_selection(uint8_t **output, size_t *output_length) {
