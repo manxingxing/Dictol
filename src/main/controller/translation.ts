@@ -226,7 +226,9 @@ export class TranslationController extends BaseController {
   private readonly openLanguageSettings = async (event: IpcMainInvokeEvent): Promise<void> => {
     if (!this.isMainSender(event.sender)) throw new Error('无权打开系统设置。')
     if (process.platform !== 'darwin') throw new Error('此设置仅适用于 macOS。')
-    await shell.openExternal('x-apple.systempreferences:com.apple.Localization-Settings.extension')
+    await shell.openExternal(
+      'x-apple.systempreferences:com.apple.Localization-Settings.extension?translation'
+    )
   }
 
   private readonly listModels = async (
