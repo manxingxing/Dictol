@@ -88,6 +88,8 @@ execFileSync(
     '-framework',
     'Foundation',
     '-framework',
+    'AppKit',
+    '-framework',
     'NaturalLanguage',
     '-o',
     output

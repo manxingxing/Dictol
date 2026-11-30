@@ -1,5 +1,6 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 #import <NaturalLanguage/NaturalLanguage.h>
 #include <dispatch/dispatch.h>
 #include <pthread.h>
@@ -780,6 +781,104 @@ int dictol_read_mac_accessible_text(double x, double y, int include_context,
         }
         CFRelease(nodes);
         return copy_json(lookup, output, output_length);
+    }
+}
+
+// Read a continuous selection without modifying the application's selection.
+static NSDictionary *selection_context(AXUIElementRef element) {
+    if ([string_attribute(element, kAXSubroleAttribute) isEqualToString:@"AXSecureTextField"]) return nil;
+    CFTypeRef ranges = NULL;
+    AXUIElementCopyAttributeValue(element, kAXSelectedTextRangesAttribute, &ranges);
+    BOOL multiple = ranges && CFGetTypeID(ranges) == CFArrayGetTypeID() &&
+                    CFArrayGetCount((CFArrayRef)ranges) > 1;
+    if (ranges) CFRelease(ranges);
+    if (multiple) return nil;
+
+    CFTypeRef value = NULL;
+    AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute, &value);
+    CFRange selected = CFRangeMake(0, 0);
+    BOOL valid = value && CFGetTypeID(value) == AXValueGetTypeID() &&
+                 AXValueGetType(value) == kAXValueCFRangeType &&
+                 AXValueGetValue(value, kAXValueCFRangeType, &selected);
+    if (value) CFRelease(value);
+    if (!valid || selected.location < 0 || selected.length <= 0 || selected.length > 200) return nil;
+
+    CFTypeRef count_value = NULL;
+    AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute, &count_value);
+    CFIndex count = 0;
+    if (count_value && CFGetTypeID(count_value) == CFNumberGetTypeID()) {
+        CFNumberGetValue((CFNumberRef)count_value, kCFNumberCFIndexType, &count);
+    }
+    if (count_value) CFRelease(count_value);
+    NSString *full_text = nil;
+    if (count <= 0) {
+        full_text = string_attribute(element, kAXValueAttribute);
+        count = full_text.length;
+    }
+    if (selected.location > count || selected.length > count - selected.location) return nil;
+    CFIndex start = MAX(0, selected.location - 4096);
+    CFRange range = CFRangeMake(start, MIN(count - start, selected.location - start + selected.length + 4096));
+    AXValueRef parameter = AXValueCreate(kAXValueCFRangeType, &range);
+    CFTypeRef text_value = NULL;
+    AXUIElementCopyParameterizedAttributeValue(element, kAXStringForRangeParameterizedAttribute,
+                                              parameter, &text_value);
+    CFRelease(parameter);
+    NSString *text = text_value && CFGetTypeID(text_value) == CFStringGetTypeID()
+        ? (__bridge NSString *)text_value : nil;
+    if (!text) {
+        if (!full_text) full_text = string_attribute(element, kAXValueAttribute);
+        if (full_text.length >= (NSUInteger)(range.location + range.length)) {
+            text = [full_text substringWithRange:NSMakeRange(range.location, range.length)];
+        }
+    }
+    NSUInteger offset = selected.location - start;
+    NSDictionary *result = text.length >= offset + selected.length
+        ? @{ @"text": text, @"start": @(offset), @"end": @(offset + selected.length) } : nil;
+    if (text_value) CFRelease(text_value);
+    return result;
+}
+
+int dictol_read_mac_accessible_selection(uint8_t **output, size_t *output_length) {
+    @autoreleasepool {
+        if (!output || !output_length) return 0;
+        *output = NULL;
+        *output_length = 0;
+        NSMutableDictionary *result = nil;
+        if (AXIsProcessTrusted()) {
+            AXUIElementRef system = AXUIElementCreateSystemWide();
+            AXUIElementSetMessagingTimeout(system, 0.3f);
+            CFTypeRef focused = NULL;
+            AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute, &focused);
+            if (focused && CFGetTypeID(focused) == AXUIElementGetTypeID()) {
+                pid_t pid = 0;
+                AXUIElementGetPid((AXUIElementRef)focused, &pid);
+                NSString *program = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier;
+                AXUIElementRef element = (AXUIElementRef)CFRetain(focused);
+                for (int depth = 0; pid != getpid() && depth < 8; depth++) {
+                    AXUIElementSetMessagingTimeout(element, 0.3f);
+                    if ([string_attribute(element, kAXSubroleAttribute) isEqualToString:@"AXSecureTextField"]) break;
+                    NSDictionary *context = selection_context(element);
+                    if (context && program.length) {
+                        result = [context mutableCopy];
+                        result[@"programName"] = program;
+                        break;
+                    }
+                    CFTypeRef parent = NULL;
+                    AXUIElementCopyAttributeValue(element, kAXParentAttribute, &parent);
+                    if (!parent || CFGetTypeID(parent) != AXUIElementGetTypeID()) {
+                        if (parent) CFRelease(parent);
+                        break;
+                    }
+                    CFRelease(element);
+                    element = (AXUIElementRef)parent;
+                }
+                CFRelease(element);
+            }
+            if (focused) CFRelease(focused);
+            CFRelease(system);
+        }
+        return copy_json(@{ @"result": result ?: NSNull.null,
+                            @"failure": result ? NSNull.null : @"selection-unavailable" }, output, output_length);
     }
 }
 

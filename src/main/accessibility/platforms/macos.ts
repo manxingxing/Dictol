@@ -5,12 +5,15 @@ import { mapOcrBoundsToRegion } from '../../ocr/ocr-crop'
 import type { AccessibleTextLookup } from '../types'
 
 export async function readAccessibleTextAtCursor(
-  mode: OcrLookupMode
+  mode: OcrLookupMode,
+  includeContext = mode === 'ai'
 ): Promise<AccessibleTextLookup> {
   const pointer = screen.getCursorScreenPoint()
   const startedAt = performance.now()
-  const lookup = await readAccessibleText(pointer.x, pointer.y, mode === 'ai')
-  console.info('[Accessibility] read Text Via macOS Accessibility API', lookup, {
+  const lookup = await readAccessibleText(pointer.x, pointer.y, includeContext)
+  console.info('[Accessibility] read Text Via macOS Accessibility API', {
+    found: Boolean(lookup.result),
+    failure: lookup.failure,
     elapsedMs: Math.round(performance.now() - startedAt)
   })
   const result = lookup.result

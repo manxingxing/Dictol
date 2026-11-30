@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { BookOpen, Check, LoaderCircle, Quote } from 'lucide-react'
+import { Check, LoaderCircle, Quote } from 'lucide-react'
 import StarterKit from '@tiptap/starter-kit'
 import { MarkdownManager } from '@tiptap/markdown'
 
@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import type { SelectionExplanationPayload } from '../../../shared/selection-explanation'
 import { ExplanationWordActions } from './ExplanationWordActions'
 import { SelectionExplanationHeader } from './SelectionExplanationHeader'
+import { DictionaryResultButton } from './DictionaryResultButton'
 
 type Props = {
   payload: SelectionExplanationPayload
@@ -69,17 +70,7 @@ export function AiExplanation({ payload }: Props): React.JSX.Element {
             <Quote className={saveState === 'error' ? 'text-destructive' : ''} />
           )}
         </Button>
-        <Button
-          aria-label="返回词典解释"
-          className="no-drag size-7 shrink-0"
-          onClick={() => window.dictolSelectionExplanation.lookupWord(payload.word)}
-          size="icon"
-          title="返回词典解释"
-          type="button"
-          variant="ghost"
-        >
-          <BookOpen />
-        </Button>
+        <DictionaryResultButton requestId={payload.requestId} />
         <ExplanationWordActions payload={payload} />
       </SelectionExplanationHeader>
       {payload.state === 'content' ? (

@@ -31,6 +31,10 @@ contextBridge.exposeInMainWorld(
       ipcRenderer.send('selection-explanation:loading-ready', requestId),
     lookupWord: (word: string): void => ipcRenderer.send('selection-explanation:lookup-word', word),
     showAi: (): void => ipcRenderer.send('selection-explanation:show-ai'),
+    showContextLookup: (requestId: number): Promise<void> =>
+      ipcRenderer.invoke('selection-explanation:show-context-lookup', requestId),
+    returnToDictionary: (requestId: number): Promise<void> =>
+      ipcRenderer.invoke('selection-explanation:return-to-dictionary', requestId),
     selectDictionary: (dictionaryId: string): void =>
       ipcRenderer.send('selection-explanation:select-dictionary', dictionaryId),
     close: (): void => ipcRenderer.send('selection-explanation:close'),

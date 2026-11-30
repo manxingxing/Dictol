@@ -31,11 +31,12 @@ async function loadController(file, platform, mocks) {
   return compiled.exports
 }
 
-async function setup(platform) {
+async function setup(platform, contextEnabled = false) {
   let config = {
     featureFlags: { lookupWordOnSelection: true },
     shortcuts: {},
-    selection: { excludedPrograms: [] }
+    selection: { excludedPrograms: [] },
+    aiLookup: { enabled: contextEnabled }
   }
   const subscriptions = new Set()
   const subscribe = () => {
@@ -44,6 +45,7 @@ async function setup(platform) {
     return () => subscriptions.delete(subscription)
   }
   const windows = []
+  const contextCaptures = []
   const ipcMain = new EventEmitter()
   ipcMain.handle = () => {}
   class TestNativeSelectionPanel extends EventEmitter {}
@@ -61,6 +63,7 @@ async function setup(platform) {
       getStatus: () => ({ running: true }),
       getCapabilities: () => ({ supported: true, limitation: null }),
       onSelection: () => {},
+      onSelectionUnavailable: () => {},
       onKeyDown: subscribe,
       onMouseWheel: subscribe,
       onMouseDown: subscribe
@@ -118,6 +121,16 @@ async function setup(platform) {
     '@dictol/ocr-native': { getPermissionStatus: () => 'granted' }
   })
   const { SelectionToolbarController } = await loadController('selection-toolbar.ts', platform, {
+    '../accessibility/selection-context': {
+      captureSelectionContext: async (selection) => {
+        contextCaptures.push(selection)
+        return {
+          word: selection.text,
+          sentence: 'A word in context.',
+          context: 'A word in context.'
+        }
+      }
+    },
     electron: {
       BrowserWindow: { getFocusedWindow: () => undefined },
       ipcMain
@@ -135,6 +148,7 @@ async function setup(platform) {
     },
     '../lib/selection-position': {
       toDisplayAnchor: () => ({ x: 10, y: 20 }),
+      toDisplayPoint: (event) => event,
       fitNearSelection: () => ({ x: 10, y: 20, width: 300, height: 44 })
     }
   })
@@ -152,6 +166,7 @@ async function setup(platform) {
   runtime.actions = { explanation }
   const toolbar = new SelectionToolbarController(runtime, {
     isVisible: false,
+    hideIfOutside: () => {},
     setOnVisibilityChange: () => {}
   })
   const settings = new WordCaptureController(runtime)
@@ -176,8 +191,74 @@ async function setup(platform) {
     ipcMain,
     toggle,
     select,
-    show
+    show,
+    contextCaptures
   }
+}
+
+test('selection context is captured before the toolbar action and reused by the dictionary lookup', async () => {
+  const { toolbar, explanation, windows, select, show, contextCaptures, toggle } = await setup(
+    'darwin',
+    true
+  )
+  const lookups = []
+  explanation.lookupSelection = async (word, anchor, context, isCurrent) => {
+    lookups.push({ word, anchor, context: await context, current: isCurrent() })
+  }
+  try {
+    select()
+    assert.equal(contextCaptures.length, 1)
+    show(windows[0])
+    toolbar.explain({ sender: windows[0].webContents })
+    await new Promise(setImmediate)
+    assert.equal(contextCaptures.length, 1)
+    assert.equal(lookups[0].context.sentence, 'A word in context.')
+    assert.equal(lookups[0].current, true)
+    toolbar.handleSelection({
+      source: 'shortcut',
+      selection: { text: 'shortcut', programName: 'Test' }
+    })
+    await new Promise(setImmediate)
+    assert.equal(contextCaptures.length, 2)
+    assert.equal(lookups[1].word, 'shortcut')
+    assert.equal(lookups[1].context.word, 'shortcut')
+  } finally {
+    toggle(false)
+  }
+})
+
+for (const dismiss of ['mouse', 'keyboard', 'wheel']) {
+  test(`${dismiss} cancels a selected lookup while context is pending and no explanation is visible`, async () => {
+    const { toolbar, explanation, windows, subscriptions, select, show, toggle } = await setup(
+      'darwin',
+      true
+    )
+    const lookups = []
+    explanation.showExplanation = async (word) => lookups.push(word)
+    let resolveContext
+    try {
+      select()
+      show(windows[0])
+      toolbar.currentContext = new Promise((resolve) => {
+        resolveContext = resolve
+      })
+      toolbar.explain({ sender: windows[0].webContents })
+      assert.ok(toolbar.pendingLookup)
+      assert.equal(subscriptions.size, 3)
+      windows[0].emit('hide')
+      assert.equal(subscriptions.size, 3)
+      if (dismiss === 'mouse') toolbar.handleGlobalMouseDown({ x: 0, y: 0 })
+      else if (dismiss === 'keyboard') toolbar.handleGlobalKeyDown()
+      else toolbar.handleMouseWheel()
+      assert.equal(toolbar.pendingLookup, undefined)
+      resolveContext(undefined)
+      await new Promise(setImmediate)
+      assert.deepEqual(lookups, [])
+      assert.equal(subscriptions.size, 0)
+    } finally {
+      toggle(false)
+    }
+  })
 }
 
 for (const platform of ['win32', 'darwin']) {
@@ -253,7 +334,6 @@ test('main window lookup anchors the explanation to the cursor and dismisses the
     assert.equal(windows[0].isVisible(), true)
     ipcMain.emit('selection-explanation:show-from-main', { sender: { id: 1 } }, ' lookup ')
     assert.deepEqual(calls, [
-      { x: 10, y: 20 },
       { centerX: 400, top: 250, bottom: 250, gap: 16, posLevel: 0 },
       'lookup'
     ])

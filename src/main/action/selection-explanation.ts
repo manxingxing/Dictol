@@ -53,6 +53,8 @@ export class SelectionExplanationAction {
   private loadedExplanationDictionaryId: string | undefined
   private pendingExplanationLoading: PendingExplanationLoading | undefined
   private lookupVersion = 0
+  private lookupContext: OcrSelection | undefined
+  private dictionaryPayload: SelectionExplanationPayload | undefined
   private preferredExplanationSize: ExplanationSize = { width: 520, height: 600 }
   private preferredOcrAiSize: ExplanationSize = { width: 520, height: 320 }
   private appliedExplanationSize: ExplanationSize | undefined
@@ -83,6 +85,19 @@ export class SelectionExplanationAction {
     await this.showExplanation(word)
   }
 
+  async lookupSelection(
+    word: string,
+    anchor: SelectionAnchor,
+    context: Promise<OcrSelection | undefined>,
+    isSelectionCurrent: () => boolean
+  ): Promise<void> {
+    const version = this.prepareForOcrCapture()
+    const selection = await context
+    if (!this.isLookupCurrent(version) || !isSelectionCurrent()) return
+    this.setAnchor(anchor, { animate: false })
+    await this.showExplanation(word, undefined, undefined, true, selection)
+  }
+
   async lookupUnderCursor(mode: OcrLookupMode): Promise<void> {
     const anchor = createCursorAnchor()
     let ocrAiVersion: number | undefined
@@ -106,7 +121,8 @@ export class SelectionExplanationAction {
       const capture = await captureTextUnderCursor(
         mode,
         onCaptureReady,
-        this.runtime.appConfig.load().ocr
+        this.runtime.appConfig.load().ocr,
+        mode === 'ai' || this.runtime.appConfig.load().aiLookup.enabled
       )
       if (!isCurrent()) return
       this.setAnchor(capture ? createWordAnchor(capture.wordBounds) : anchor)
@@ -117,7 +133,13 @@ export class SelectionExplanationAction {
           this.showOcrError(mode, '鼠标下没有识别到词语。')
         }
       } else if (mode === 'dictionary') {
-        const lookup = this.showExplanation(capture.selection.word)
+        const lookup = this.showExplanation(
+          capture.selection.word,
+          undefined,
+          undefined,
+          true,
+          capture.selection
+        )
         this.showOcrHighlight(capture)
         await lookup
       } else if (ocrAiVersion !== undefined && this.isOcrAiRecognitionCurrent(ocrAiVersion)) {
@@ -189,6 +211,16 @@ export class SelectionExplanationAction {
 
   private prepareForOcrCapture(): number {
     this.lookupVersion += 1
+    this.lookupContext = undefined
+    this.dictionaryPayload = undefined
+    if (this.explanationPayload) {
+      this.explanationPayload = {
+        ...this.explanationPayload,
+        canShowContextLookup: false,
+        canReturnToDictionary: false
+      }
+      this.flushExplanationPayload()
+    }
     this.cancelAiExplanation()
     this.resolvePendingExplanationLoading()
     return this.lookupVersion
@@ -213,12 +245,62 @@ export class SelectionExplanationAction {
     const payload = this.explanationPayload
     if (
       payload?.mode !== 'dictionary' ||
+      payload.requestId !== this.lookupVersion ||
       !payload.word.trim() ||
       !this.runtime.appConfig.load().aiLookup.enabled
     ) {
       return
     }
     this.showAiExplanation(payload.word)
+  }
+
+  showContextLookup(requestId: number): void {
+    const payload = this.explanationPayload
+    const context = this.lookupContext
+    if (
+      payload?.mode !== 'dictionary' ||
+      payload.requestId !== requestId ||
+      requestId !== this.lookupVersion ||
+      !payload.canShowContextLookup ||
+      !context ||
+      !this.runtime.appConfig.load().aiLookup.enabled
+    ) {
+      return
+    }
+    this.dictionaryPayload = payload
+    this.cancelAiExplanation()
+    this.runtime.windowManager.hideOcrHighlight()
+    this.runtime.windowManager.setSelectionExplanationSwitcherVisible(false)
+    this.explanationView.hide()
+    const version = ++this.lookupVersion
+    this.updateExplanation({
+      mode: 'ocr-ai',
+      requestId: version,
+      word: context.word,
+      state: 'loading'
+    })
+    void this.showOcrAiExplanation(context, version)
+  }
+
+  returnToDictionary(requestId: number): void {
+    const payload = this.explanationPayload
+    if (
+      !payload ||
+      payload.mode === 'dictionary' ||
+      payload.requestId !== requestId ||
+      requestId !== this.lookupVersion
+    ) {
+      return
+    }
+    const dictionary = this.dictionaryPayload
+    if (!dictionary) {
+      if (payload.mode === 'ai') void this.lookupFromExplanation(payload.word)
+      return
+    }
+    this.cancelAiExplanation()
+    this.dictionaryPayload = undefined
+    this.updateExplanation({ ...dictionary, requestId: ++this.lookupVersion })
+    if (dictionary.state === 'content') this.explanationView.show()
   }
 
   async saveAiExplanationAsNote(commentRich: string): Promise<void> {
@@ -501,8 +583,7 @@ export class SelectionExplanationAction {
     })
     window.on('closed', () => {
       this.cancelExplanationMove()
-      this.runtime.windowManager.hideOcrHighlight()
-      this.onVisibilityChange?.()
+      this.hideExplanation()
     })
     window.webContents.on('did-finish-load', () => {
       this.explanationLoaded = true
@@ -590,6 +671,8 @@ export class SelectionExplanationAction {
       const navigation = parseDictionaryEntryNavigation(event.url)
       if (navigation) {
         const version = ++this.lookupVersion
+        this.lookupContext = undefined
+        this.dictionaryPayload = undefined
         void resolveEntryLinkWithAnchor(navigation, (dictionaryId, term) =>
           this.db.lookupDictionaryEntry(dictionaryId, term)
         ).then(({ request }) => {
@@ -605,10 +688,20 @@ export class SelectionExplanationAction {
     word: string,
     sourceDictionaryId?: string,
     anchor?: string,
-    positionWindow = true
+    positionWindow = true,
+    context?: OcrSelection
   ): Promise<void> {
     const normalizedWord = word.trim()
     if (!normalizedWord || normalizedWord.length > SELECTION_EXPLANATION_MAX_WORD_LENGTH) return
+
+    this.lookupContext =
+      context?.word.trim() === normalizedWord &&
+      context.sentence.trim() &&
+      context.context.trim() &&
+      context.context.trim() !== normalizedWord
+        ? { ...context, word: normalizedWord }
+        : undefined
+    this.dictionaryPayload = undefined
 
     this.runtime.windowManager.hideOcrHighlight()
     this.cancelAiExplanation()
@@ -711,8 +804,13 @@ export class SelectionExplanationAction {
 
     this.runtime.windowManager.hideOcrHighlight()
     this.resolvePendingExplanationLoading()
-    this.explanationDictionaryMatches = []
-    this.loadedExplanationDictionaryId = undefined
+    const dictionary = this.explanationPayload
+    this.dictionaryPayload =
+      dictionary?.mode === 'dictionary' &&
+      dictionary.state !== 'loading' &&
+      dictionary.state !== 'refreshing'
+        ? dictionary
+        : undefined
     this.runtime.windowManager.setSelectionExplanationSwitcherVisible(false)
     const version = ++this.lookupVersion
     const requestId = `selection-${version}`
@@ -775,6 +873,8 @@ export class SelectionExplanationAction {
   }
 
   private showOcrError(mode: 'dictionary' | 'ai', message: string): void {
+    this.lookupContext = undefined
+    this.dictionaryPayload = undefined
     this.runtime.windowManager.hideOcrHighlight()
     this.resolvePendingExplanationLoading()
     this.cancelAiExplanation()
@@ -796,6 +896,8 @@ export class SelectionExplanationAction {
   }
 
   private beginOcrAiRecognition(): number {
+    this.lookupContext = undefined
+    this.dictionaryPayload = undefined
     this.runtime.windowManager.hideOcrHighlight()
     this.resolvePendingExplanationLoading()
     this.cancelAiExplanation()
@@ -841,6 +943,7 @@ export class SelectionExplanationAction {
 
   private async showOcrAiExplanation(selection: OcrSelection, version: number): Promise<void> {
     if (!this.isOcrAiRecognitionCurrent(version)) return
+    this.lookupContext = selection
     const requestId = `ocr-${version}`
     this.activeAiRequestId = requestId
     const basePayload = {
@@ -1000,6 +1103,15 @@ export class SelectionExplanationAction {
   private updateExplanation(payload: SelectionExplanationPayload): void {
     this.explanationPayload = {
       ...payload,
+      ocrSentence: this.lookupContext?.sentence ?? payload.ocrSentence,
+      ocrContext: this.lookupContext?.context ?? payload.ocrContext,
+      canShowContextLookup:
+        payload.mode === 'dictionary' &&
+        payload.requestId === this.lookupVersion &&
+        payload.state !== 'loading' &&
+        payload.state !== 'refreshing' &&
+        Boolean(this.lookupContext),
+      canReturnToDictionary: payload.mode !== 'dictionary' && Boolean(this.dictionaryPayload),
       aiEnabled:
         payload.mode === 'dictionary' ? this.runtime.appConfig.load().aiLookup.enabled : undefined,
       pinned: this.runtime.windowManager.isSelectionExplanationPinned()
@@ -1103,6 +1215,8 @@ export class SelectionExplanationAction {
   hideExplanation(): void {
     this.runtime.windowManager.hideOcrHighlight()
     this.lookupVersion += 1
+    this.lookupContext = undefined
+    this.dictionaryPayload = undefined
     this.cancelAiExplanation()
     this.resolvePendingExplanationLoading()
     this.explanationDictionaryMatches = []
@@ -1141,6 +1255,8 @@ export class SelectionExplanationAction {
 
   dispose(): void {
     this.lookupVersion += 1
+    this.lookupContext = undefined
+    this.dictionaryPayload = undefined
     this.cancelAiExplanation()
     this.resolvePendingExplanationLoading()
     this.cancelExplanationMove()

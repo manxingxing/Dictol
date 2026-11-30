@@ -1,6 +1,6 @@
 pub struct AccessibleText {
-    pub text: String,
-    pub offset: u32,
+    pub text: Option<String>,
+    pub offset: Option<u32>,
     pub word: String,
     pub x: f64,
     pub y: f64,
@@ -72,10 +72,7 @@ fn read_accessible_text_impl(
     let word = raw_word.trim().to_owned();
     // UI Automation represents an image or embedded object as U+FFFC. It is
     // not readable text, so let the caller try screenshot OCR instead.
-    if word.is_empty()
-        || word.contains('\u{fffc}')
-        || !word.chars().any(char::is_alphanumeric)
-    {
+    if word.is_empty() || word.contains('\u{fffc}') || !word.chars().any(char::is_alphanumeric) {
         return Ok(None);
     }
 
@@ -98,44 +95,168 @@ fn read_accessible_text_impl(
         .unwrap_or(raw_rect);
     let [left, top, width, height] = word_rect;
 
-    let (text, offset) = if include_context {
-        let paragraph = unsafe { at_point.Clone()? };
-        unsafe { paragraph.ExpandToEnclosingUnit(TextUnit_Paragraph)? };
-        let prefix = unsafe { paragraph.Clone()? };
-        unsafe {
-            prefix.MoveEndpointByRange(
-                TextPatternRangeEndpoint_End,
-                &word_range,
-                TextPatternRangeEndpoint_Start,
-            )?;
-        }
-        let before = unsafe { prefix.GetText(-1)? }.to_string();
-        let text = unsafe { paragraph.GetText(-1)? }.to_string();
-        let leading = &raw_word[..raw_word.len() - raw_word.trim_start().len()];
-        let Some(after_word_start) = text
-            .strip_prefix(&before)
-            .and_then(|after| after.strip_prefix(leading))
-        else {
-            return Ok(None);
-        };
-        if !after_word_start.starts_with(&word) {
-            return Ok(None);
-        }
-        let offset = before.encode_utf16().count() + leading.encode_utf16().count();
-        (text, offset)
+    let context = if include_context {
+        (|| -> windows::core::Result<Option<(String, u32)>> {
+            let paragraph = unsafe { at_point.Clone()? };
+            unsafe { paragraph.ExpandToEnclosingUnit(TextUnit_Paragraph)? };
+            let prefix = unsafe { paragraph.Clone()? };
+            unsafe {
+                prefix.MoveEndpointByRange(
+                    TextPatternRangeEndpoint_End,
+                    &word_range,
+                    TextPatternRangeEndpoint_Start,
+                )?;
+            }
+            let before = unsafe { prefix.GetText(-1)? }.to_string();
+            let text = unsafe { paragraph.GetText(-1)? }.to_string();
+            let leading = &raw_word[..raw_word.len() - raw_word.trim_start().len()];
+            let Some(after_word_start) = text
+                .strip_prefix(&before)
+                .and_then(|after| after.strip_prefix(leading))
+            else {
+                return Ok(None);
+            };
+            if !after_word_start.starts_with(&word) {
+                return Ok(None);
+            }
+            let offset = before.encode_utf16().count() + leading.encode_utf16().count();
+            Ok(Some((text, offset as u32)))
+        })()
+        .ok()
+        .flatten()
     } else {
-        (word.clone(), 0)
+        None
+    };
+    let (text, offset) = match context {
+        Some((text, offset)) => (Some(text), Some(offset)),
+        None => (None, None),
     };
 
     Ok(Some(AccessibleText {
         text,
-        offset: offset as u32,
+        offset,
         word,
         x: left,
         y: top,
         width,
         height,
     }))
+}
+
+pub struct AccessibleSelection {
+    pub text: String,
+    pub start: u32,
+    pub end: u32,
+    pub program_name: String,
+}
+
+pub fn read_accessible_selection() -> windows::core::Result<Option<AccessibleSelection>> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
+    };
+    use windows::Win32::System::Threading::{
+        GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::Win32::UI::Accessibility::{
+        CUIAutomation, IUIAutomation, IUIAutomationTextPattern, TextPatternRangeEndpoint_End,
+        TextPatternRangeEndpoint_Start, TextUnit_Character, UIA_TextPatternId,
+    };
+    use windows::core::PWSTR;
+
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            unsafe { CoUninitialize() };
+        }
+    }
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
+    let _apartment = Apartment;
+    let automation: IUIAutomation =
+        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)? };
+    let mut element = unsafe { automation.GetFocusedElement()? };
+    if unsafe { element.CurrentIsPassword()? }.as_bool() {
+        return Ok(None);
+    }
+    let pid = unsafe { element.CurrentProcessId()? } as u32;
+    if pid == unsafe { GetCurrentProcessId() } {
+        return Ok(None);
+    }
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)? };
+    let mut path = [0u16; 32768];
+    let mut length = path.len() as u32;
+    let read_name = unsafe {
+        QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(path.as_mut_ptr()),
+            &mut length,
+        )
+    };
+    let _ = unsafe { CloseHandle(process) };
+    read_name?;
+    let path = String::from_utf16_lossy(&path[..length as usize]);
+    let program_name = path.rsplit('\\').next().unwrap_or(&path).to_owned();
+    let walker = unsafe { automation.ControlViewWalker()? };
+    for _ in 0..8 {
+        if let Ok(pattern) =
+            unsafe { element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) }
+        {
+            let ranges = unsafe { pattern.GetSelection()? };
+            if unsafe { ranges.Length()? } != 1 {
+                return Ok(None);
+            }
+            let selection = unsafe { ranges.GetElement(0)? };
+            let selected = unsafe { selection.GetText(201)? }.to_string();
+            if selected.trim().is_empty() || selected.encode_utf16().count() > 200 {
+                return Ok(None);
+            }
+            let context = unsafe { selection.Clone()? };
+            unsafe {
+                context.MoveEndpointByUnit(
+                    TextPatternRangeEndpoint_Start,
+                    TextUnit_Character,
+                    -4096,
+                )?;
+                context.MoveEndpointByUnit(
+                    TextPatternRangeEndpoint_End,
+                    TextUnit_Character,
+                    4096,
+                )?;
+            }
+            let prefix = unsafe { context.Clone()? };
+            unsafe {
+                prefix.MoveEndpointByRange(
+                    TextPatternRangeEndpoint_End,
+                    &selection,
+                    TextPatternRangeEndpoint_Start,
+                )?
+            };
+            let before = unsafe { prefix.GetText(-1)? }.to_string();
+            let text = unsafe { context.GetText(-1)? }.to_string();
+            if !text
+                .strip_prefix(&before)
+                .is_some_and(|after| after.starts_with(&selected))
+            {
+                return Ok(None);
+            }
+            let start = before.encode_utf16().count() as u32;
+            let end = start + selected.encode_utf16().count() as u32;
+            return Ok(Some(AccessibleSelection {
+                text,
+                start,
+                end,
+                program_name,
+            }));
+        }
+        let Ok(parent) = (unsafe { walker.GetParentElement(&element) }) else {
+            break;
+        };
+        element = parent;
+    }
+    Ok(None)
 }
 
 #[cfg(not(windows))]
@@ -175,28 +296,24 @@ fn trimmed_range(
         return None;
     }
     let leading = raw_word.chars().take_while(|c| c.is_whitespace()).count() as i32;
-    let trailing = raw_word.chars().rev().take_while(|c| c.is_whitespace()).count() as i32;
+    let trailing = raw_word
+        .chars()
+        .rev()
+        .take_while(|c| c.is_whitespace())
+        .count() as i32;
     if leading == 0 && trailing == 0 {
         return None;
     }
     let trimmed = unsafe { range.Clone() }.ok()?;
     if leading > 0 {
         unsafe {
-            trimmed.MoveEndpointByUnit(
-                TextPatternRangeEndpoint_Start,
-                TextUnit_Character,
-                leading,
-            )
+            trimmed.MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, leading)
         }
         .ok()?;
     }
     if trailing > 0 {
         unsafe {
-            trimmed.MoveEndpointByUnit(
-                TextPatternRangeEndpoint_End,
-                TextUnit_Character,
-                -trailing,
-            )
+            trimmed.MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, -trailing)
         }
         .ok()?;
     }

@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import type { SelectionExplanationPayload } from '../../../shared/selection-explanation'
 import { PronunciationButton } from './PronunciationButton'
 import { SelectionExplanationHeader } from './SelectionExplanationHeader'
+import { DictionaryResultButton } from './DictionaryResultButton'
 
 export function OcrAiExplanation({
   payload
@@ -38,6 +39,7 @@ export function OcrAiExplanation({
         pinned={payload.pinned}
       >
         <PronunciationButton word={payload.word} />
+        {payload.canReturnToDictionary && <DictionaryResultButton requestId={payload.requestId} />}
         <Button
           aria-label={saveState === 'saved' ? '已保存到摘抄与笔记' : '保存到摘抄与笔记'}
           className="no-drag size-7 shrink-0 disabled:opacity-100"

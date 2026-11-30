@@ -7,6 +7,11 @@ The package exports the same API on macOS and Windows:
 - `readAccessibleText(x, y, includeContext = false)` returns a word and its screen bounds,
   or a failure reason. With `includeContext: true`, the result also contains text
   and a UTF-16 offset into that text.
+- `readAccessibleSelection()` returns the focused application's continuous selection
+  as `{ text, start, end, programName }` inside `result`, or a failure reason.
+  The surrounding window includes up to 4096 characters on each side. Offsets are
+  UTF-16, and `programName` matches selection-hook's bundle identifier on macOS
+  or executable filename on Windows. Unsupported or empty selections have no result.
 - AI lookups pass `includeContext: true`: macOS can join adjacent inline
   Accessibility text nodes, while Windows returns the containing UI Automation
   paragraph for shared sentence extraction in the main process.
@@ -27,6 +32,9 @@ On macOS, run the Accessibility fallback regression test with:
 
 ```sh
 clang -fobjc-arc -fblocks tests/native/accessibility/macos/ax-fallback.m \
-  -framework ApplicationServices -framework Foundation -framework NaturalLanguage \
+  -framework ApplicationServices -framework Foundation -framework AppKit -framework NaturalLanguage \
   -o /tmp/dictol-ax-fallback-test && /tmp/dictol-ax-fallback-test
 ```
+
+The same command with `tests/native/accessibility/macos/selection-context.m`
+checks bounded selection context and UTF-16 offsets.

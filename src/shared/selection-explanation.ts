@@ -15,6 +15,8 @@ export type SelectionExplanationPayload = {
   requestId: number
   word: string
   aiEnabled?: boolean
+  canShowContextLookup?: boolean
+  canReturnToDictionary?: boolean
   pinned?: boolean
   dictionaryName?: string
   dictionaries?: SelectionExplanationDictionary[]

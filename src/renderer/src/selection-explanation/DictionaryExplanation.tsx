@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { LoaderCircle } from 'lucide-react'
+import { LoaderCircle, ScanText } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area'
@@ -12,12 +12,14 @@ import {
 import { ExplanationWordActions } from './ExplanationWordActions'
 import { PronunciationButton } from './PronunciationButton'
 import { SelectionExplanationHeader } from './SelectionExplanationHeader'
+import { useShowContextLookup } from '@/hooks/use-explanation-mode'
 
 type Props = {
   payload: SelectionExplanationPayload
 }
 
 export function DictionaryExplanation({ payload }: Props): React.JSX.Element {
+  const showContextLookup = useShowContextLookup()
   const wordKey = payload.word.trim()
   const dictionaries = payload.dictionaries ?? []
   const hasDictionarySwitcher = dictionaries.length > 1
@@ -39,6 +41,20 @@ export function DictionaryExplanation({ payload }: Props): React.JSX.Element {
           variant="ghost"
         >
           AI
+        </Button>
+      )}
+      {payload.aiEnabled && payload.canShowContextLookup && (
+        <Button
+          aria-label="AI 语境查词"
+          className="no-drag size-7 shrink-0"
+          disabled={showContextLookup.isPending}
+          onClick={() => showContextLookup.mutate(payload.requestId)}
+          size="icon"
+          title={showContextLookup.isError ? '打开语境查词失败，点击重试' : 'AI 语境查词'}
+          type="button"
+          variant="ghost"
+        >
+          <ScanText />
         </Button>
       )}
       <ExplanationWordActions payload={payload} />

@@ -32,6 +32,8 @@ import type { SelectionSurfaceWindow } from '../window-manager'
 import { BaseController } from './base-controller'
 import type { SelectionExplanationAction } from '../action/selection-explanation'
 import type { TranslationController } from './translation'
+import { captureSelectionContext } from '../accessibility/selection-context'
+import type { OcrSelection } from '../ocr/ocr-text'
 import { TRANSLATION_MAX_TEXT_LENGTH } from '../../shared/translation'
 import {
   clamp,
@@ -56,6 +58,8 @@ export class SelectionToolbarController extends BaseController {
   }
 
   private currentCapture: CapturedSelection | undefined
+  private currentContext: Promise<OcrSelection | undefined> = Promise.resolve(undefined)
+  private pendingLookup: CapturedSelection | undefined
   private pendingToolbarCapture: CapturedSelection | undefined
   private anchor: SelectionAnchor | undefined
   private toolbarWebContentsId: number | undefined
@@ -78,11 +82,14 @@ export class SelectionToolbarController extends BaseController {
   override mount(): void {
     this.explanation.setOnVisibilityChange(this.refreshDismissSubscription)
     this.explanation.setOnCursorLookup(() => {
+      this.cancelPendingLookup()
       this.currentCapture = undefined
+      this.currentContext = Promise.resolve(undefined)
       this.hideToolbar()
     })
     this.translation.setOnVisibilityChange(this.refreshDismissSubscription)
     this.runtime.selectionHookService.onSelection(this.handleSelection)
+    this.runtime.selectionHookService.onSelectionUnavailable(() => this.cancelPendingLookup())
     ipcMain.on('selection-toolbar:lookup-in-main', this.lookupInMain)
     ipcMain.on('selection-toolbar:explain', this.explain)
     ipcMain.on('selection-toolbar:translate', this.translate)
@@ -100,14 +107,17 @@ export class SelectionToolbarController extends BaseController {
 
   private readonly handleSelection: SelectionListener = (capture): void => {
     const word = capture.selection.text.trim()
-    if (!word) return
+    if (!word) {
+      this.cancelPendingLookup()
+      return
+    }
 
     if (capture.source === 'shortcut') {
+      this.cancelPendingLookup()
       this.currentCapture = capture
+      this.currentContext = this.readSelectionContext(capture)
       this.anchor = toDisplayAnchor(capture)
-      this.explanation.setAnchor(this.anchor, { animate: false })
-      this.hideToolbar()
-      void this.explanation.showExplanation(word)
+      void this.explainSelection(capture)
       return
     }
     // 在应用内部选择文本，不触发toolbar
@@ -119,10 +129,11 @@ export class SelectionToolbarController extends BaseController {
       return
     }
 
+    this.cancelPendingLookup()
     this.currentCapture = capture
+    this.currentContext = this.readSelectionContext(capture)
     this.pendingToolbarCapture = capture
     this.anchor = toDisplayAnchor(capture)
-    this.explanation.setAnchor(this.anchor, { animate: false })
 
     const window = this.initializeToolbarWindow()
     const toolbarSize = this.syncToolbarSize(window)
@@ -133,26 +144,69 @@ export class SelectionToolbarController extends BaseController {
 
   private readonly handleGlobalMouseDown: MouseDownListener = (event): void => {
     if (this.nativeMenu || this.nativeMenuOpen) return
+    this.cancelPendingLookup()
     const point = toDisplayPoint(event)
     this.hideSelectionWindowsOutside(point)
   }
 
   private readonly handleGlobalKeyDown: KeyDownListener = (): void => {
     if (this.nativeMenu || this.nativeMenuOpen) return
+    this.cancelPendingLookup()
     this.hideToolbar()
   }
 
   private readonly handleMouseWheel: MouseWheelListener = (): void => {
     // Keep the explanation document scrollable. Only the short-lived selection
     // toolbar is dismissed by a global scroll gesture.
+    this.cancelPendingLookup()
     this.hideToolbar()
   }
 
   private readonly explain = (event: IpcMainEvent): void => {
     if (!this.acceptsToolbarSender(event) || !this.currentCapture) return
-    const word = this.currentCapture.selection.text.trim()
+    void this.explainSelection(this.currentCapture)
+  }
+
+  private async explainSelection(capture: CapturedSelection): Promise<void> {
+    const context = this.currentContext
     this.hideToolbar()
-    void this.explanation.showExplanation(word)
+    this.pendingLookup = capture
+    this.subscribeToolbarDismissEvents()
+    this.refreshDismissSubscription()
+    try {
+      await this.explanation.lookupSelection(
+        capture.selection.text.trim(),
+        toDisplayAnchor(capture),
+        context,
+        () => {
+          const current = this.pendingLookup === capture
+          if (current) this.cancelPendingLookup()
+          return current
+        }
+      )
+    } finally {
+      if (this.pendingLookup === capture) this.cancelPendingLookup()
+    }
+  }
+
+  private cancelPendingLookup(): void {
+    if (!this.pendingLookup) return
+    this.pendingLookup = undefined
+    if (!this.toolbarVisible) this.unsubscribeToolbarDismissEvents()
+    this.refreshDismissSubscription()
+  }
+
+  private readSelectionContext(capture: CapturedSelection): Promise<OcrSelection | undefined> {
+    if (
+      capture.selection.text.trim().length > SELECTION_EXPLANATION_MAX_WORD_LENGTH ||
+      !this.runtime.appConfig.load().aiLookup.enabled
+    ) {
+      return Promise.resolve(undefined)
+    }
+    return captureSelectionContext(capture.selection).catch((error: unknown) => {
+      console.error('Failed to read selection context', error)
+      return undefined
+    })
   }
 
   private readonly translate = (event: IpcMainEvent): void => {
@@ -335,9 +389,11 @@ export class SelectionToolbarController extends BaseController {
     })
     window.on('hide', this.handleToolbarHidden)
     window.once('closed', () => {
+      this.cancelPendingLookup()
       this.toolbarWebContentsId = undefined
       this.toolbarLoaded = false
       this.currentCapture = undefined
+      this.currentContext = Promise.resolve(undefined)
       this.handleToolbarHidden()
     })
     window.webContents.on('will-navigate', (event) => event.preventDefault())
@@ -438,14 +494,17 @@ export class SelectionToolbarController extends BaseController {
     this.pendingToolbarRenderRequestId = undefined
     this.toolbarVisible = false
     this.clearToolbarAutoHide()
-    this.unsubscribeToolbarDismissEvents()
+    if (!this.pendingLookup) this.unsubscribeToolbarDismissEvents()
     this.refreshDismissSubscription()
   }
 
   // 在toolbar，弹窗外的点击事件会关闭toolbar
   refreshDismissSubscription = (): void => {
     const shouldListen = Boolean(
-      this.toolbarVisible || this.explanation.isVisible || this.translation.isVisible
+      this.pendingLookup ||
+      this.toolbarVisible ||
+      this.explanation.isVisible ||
+      this.translation.isVisible
     )
     if (shouldListen && !this.globalMouseDownUnsubscribe) {
       this.globalMouseDownUnsubscribe = this.runtime.selectionHookService.onMouseDown(

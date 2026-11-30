@@ -13,6 +13,8 @@ export class SelectionExplanationController extends BaseController {
     ipcMain.on('selection-explanation:select-dictionary', this.selectDictionary)
     ipcMain.on('selection-explanation:lookup-word', this.lookupWord)
     ipcMain.on('selection-explanation:show-ai', this.showAi)
+    ipcMain.handle('selection-explanation:show-context-lookup', this.showContextLookup)
+    ipcMain.handle('selection-explanation:return-to-dictionary', this.returnToDictionary)
     ipcMain.handle('selection-explanation:copy-text', this.copyText)
     ipcMain.on('selection-explanation:create-note', this.createNote)
     ipcMain.handle('selection-explanation:is-starred', this.isStarred)
@@ -78,6 +80,29 @@ export class SelectionExplanationController extends BaseController {
 
   private readonly showAi = (event: IpcMainEvent): void => {
     if (this.isExplanationSender(event.sender)) this.explanation.showAiForCurrentWord()
+  }
+
+  private readonly showContextLookup = (event: IpcMainInvokeEvent, requestId: unknown): void => {
+    this.validateLookupRequest(event, requestId)
+    this.explanation.showContextLookup(requestId)
+  }
+
+  private readonly returnToDictionary = (event: IpcMainInvokeEvent, requestId: unknown): void => {
+    this.validateLookupRequest(event, requestId)
+    this.explanation.returnToDictionary(requestId)
+  }
+
+  private validateLookupRequest(
+    event: IpcMainInvokeEvent,
+    requestId: unknown
+  ): asserts requestId is number {
+    if (
+      !this.isExplanationSender(event.sender) ||
+      !Number.isSafeInteger(requestId) ||
+      (requestId as number) <= 0
+    ) {
+      throw new Error('无效的查词请求。')
+    }
   }
 
   private readonly copyText = async (event: IpcMainInvokeEvent, text: unknown): Promise<void> => {

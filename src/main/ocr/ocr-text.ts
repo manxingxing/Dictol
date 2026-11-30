@@ -72,14 +72,18 @@ const wordSegmenter = new Intl.Segmenter(undefined, { granularity: 'word' })
 const sentenceSegmenter = new Intl.Segmenter(undefined, { granularity: 'sentence' })
 const paragraphBreaks = ['\n', '\r', '\u2029']
 
-export function sentenceContextAt(text: string, offset: number): SentenceContext | null {
-  if (offset < 0 || offset >= text.length) return null
+export function sentenceContextAt(
+  text: string,
+  offset: number,
+  selectionEnd = offset + 1
+): SentenceContext | null {
+  if (offset < 0 || selectionEnd <= offset || selectionEnd > text.length) return null
   const paragraphStart =
     Math.max(...paragraphBreaks.map((separator) => text.lastIndexOf(separator, offset - 1))) + 1
   const paragraphEnd = Math.min(
     text.length,
     ...paragraphBreaks
-      .map((separator) => text.indexOf(separator, offset))
+      .map((separator) => text.indexOf(separator, selectionEnd - 1))
       .filter((position) => position >= 0)
   )
   const paragraph = text.slice(paragraphStart, paragraphEnd)
@@ -103,16 +107,19 @@ export function sentenceContextAt(text: string, offset: number): SentenceContext
     }
   }
   const current = sentences.findIndex((part) => offset >= part.start && offset < part.end)
-  if (current < 0) return null
+  const last = sentences.findIndex(
+    (part) => selectionEnd - 1 >= part.start && selectionEnd - 1 < part.end
+  )
+  if (current < 0 || last < 0) return null
   const start = sentences[Math.max(0, current - 1)].start
-  const end = sentences[Math.min(sentences.length - 1, current + 1)].end
+  const end = sentences[Math.min(sentences.length - 1, last + 1)].end
   return {
-    sentence: sentences[current].text,
+    sentence: text.slice(sentences[current].start, sentences[last].end).trim(),
     context: text.slice(start, end).trim(),
     start,
     end,
     hasPrevious: current > 0,
-    hasNext: current < sentences.length - 1
+    hasNext: last < sentences.length - 1
   }
 }
 

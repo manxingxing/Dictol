@@ -17,6 +17,8 @@ declare global {
       loadingReady: (requestId: number) => void
       lookupWord: (word: string) => void
       showAi: () => void
+      showContextLookup: (requestId: number) => Promise<void>
+      returnToDictionary: (requestId: number) => Promise<void>
       selectDictionary: (dictionaryId: string) => void
       close: () => void
       togglePin: () => void

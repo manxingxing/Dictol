@@ -42,15 +42,86 @@ test('selection and shortcut emit selected text without requesting context', asy
 test('dictionary explanation retains AI lookup without a contextual selection button', async () => {
   const React = require('react')
   const { renderToStaticMarkup } = require('react-dom/server')
+  const { QueryClient, QueryClientProvider } = require('@tanstack/react-query')
   const { DictionaryExplanation } = await load(
     'src/renderer/src/selection-explanation/DictionaryExplanation.tsx',
     { tsconfig: path.join(root, 'tsconfig.web.json') }
   )
   const html = renderToStaticMarkup(
-    React.createElement(DictionaryExplanation, {
-      payload: { mode: 'dictionary', requestId: 1, word: 'world', state: 'empty', aiEnabled: true }
-    })
+    React.createElement(
+      QueryClientProvider,
+      { client: new QueryClient() },
+      React.createElement(DictionaryExplanation, {
+        payload: {
+          mode: 'dictionary',
+          requestId: 1,
+          word: 'world',
+          state: 'empty',
+          aiEnabled: true
+        }
+      })
+    )
   )
   assert.match(html, /aria-label="AI 解释当前词"/)
   assert.doesNotMatch(html, /aria-label="AI 语境查词"/)
+})
+
+test('dictionary context icon follows context availability and the AI setting', async () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const { QueryClient, QueryClientProvider } = require('@tanstack/react-query')
+  const { DictionaryExplanation } = await load(
+    'src/renderer/src/selection-explanation/DictionaryExplanation.tsx',
+    { tsconfig: path.join(root, 'tsconfig.web.json') }
+  )
+  for (const aiEnabled of [true, false]) {
+    for (const canShowContextLookup of [true, false]) {
+      const html = renderToStaticMarkup(
+        React.createElement(
+          QueryClientProvider,
+          { client: new QueryClient() },
+          React.createElement(DictionaryExplanation, {
+            payload: {
+              mode: 'dictionary',
+              requestId: 1,
+              word: 'world',
+              state: 'empty',
+              aiEnabled,
+              canShowContextLookup
+            }
+          })
+        )
+      )
+      assert.equal(html.includes('aria-label="AI 语境查词"'), aiEnabled && canShowContextLookup)
+    }
+  }
+})
+
+test('context results offer dictionary return during loading, success and error', async () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const { QueryClient, QueryClientProvider } = require('@tanstack/react-query')
+  const { OcrAiExplanation } = await load(
+    'src/renderer/src/selection-explanation/OcrAiExplanation.tsx',
+    { tsconfig: path.join(root, 'tsconfig.web.json') }
+  )
+  for (const state of ['loading', 'content', 'error']) {
+    const html = renderToStaticMarkup(
+      React.createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        React.createElement(OcrAiExplanation, {
+          payload: {
+            mode: 'ocr-ai',
+            requestId: 1,
+            word: 'world',
+            ocrSentence: 'Hello world.',
+            state,
+            canReturnToDictionary: true
+          }
+        })
+      )
+    )
+    assert.match(html, /aria-label="返回词典解释"/)
+  }
 })

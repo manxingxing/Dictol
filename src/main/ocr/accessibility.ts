@@ -8,22 +8,24 @@ export type { AccessibleText, AccessibleTextLookup } from '../accessibility/type
 export const NO_WORD_AT_POINT = 'no-word-at-point'
 
 export async function captureAccessibleText(
-  mode: OcrLookupMode
+  mode: OcrLookupMode,
+  includeContext = mode === 'ai'
 ): Promise<OcrCapture | typeof NO_WORD_AT_POINT | null> {
-  const lookup = await readFromCurrentPlatform(mode)
+  const lookup = await readFromCurrentPlatform(mode, includeContext)
   if (lookup.failure === NO_WORD_AT_POINT) return NO_WORD_AT_POINT
   const result = lookup.result
   if (!result) return null
-  if (mode === 'dictionary') {
+  const context =
+    includeContext && result.text !== undefined && result.offset !== undefined
+      ? sentenceContextAt(result.text, result.offset)
+      : null
+  if (mode === 'ai' && !context) return null
+  if (!context) {
     return {
       selection: { word: result.word, sentence: '', context: '' },
       wordBounds: result.bounds
     }
   }
-  if (result.text === undefined || result.offset === undefined) return null
-  const context = sentenceContextAt(result.text, result.offset)
-  if (!context) return null
-
   return {
     selection: {
       word: result.word,
@@ -34,14 +36,17 @@ export async function captureAccessibleText(
   }
 }
 
-async function readFromCurrentPlatform(mode: OcrLookupMode): Promise<AccessibleTextLookup> {
+async function readFromCurrentPlatform(
+  mode: OcrLookupMode,
+  includeContext: boolean
+): Promise<AccessibleTextLookup> {
   if (process.platform === 'darwin') {
     const { readAccessibleTextAtCursor } = await import('../accessibility/platforms/macos')
-    return readAccessibleTextAtCursor(mode)
+    return readAccessibleTextAtCursor(mode, includeContext)
   }
   if (process.platform === 'win32') {
     const { readAccessibleTextAtCursor } = await import('../accessibility/platforms/windows')
-    return readAccessibleTextAtCursor(mode)
+    return readAccessibleTextAtCursor(mode, includeContext)
   }
   return { failure: 'unsupported-platform' }
 }

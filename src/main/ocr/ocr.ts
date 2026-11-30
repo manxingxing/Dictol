@@ -6,12 +6,13 @@ import { windowsOcrLanguage, type OcrConfig } from '../../shared/ocr-settings'
 export async function captureTextUnderCursor(
   mode: OcrLookupMode,
   onCaptureReady?: () => void,
-  config?: OcrConfig
+  config?: OcrConfig,
+  includeContext = mode === 'ai'
 ): Promise<OcrCapture | null> {
   // 调试 OCR 时跳过辅助功能路径，普通查词和 AI 查词共用这一入口。
   if (process.env.FORCE_OCR === undefined) {
     try {
-      const accessible = await captureAccessibleText(mode)
+      const accessible = await captureAccessibleText(mode, includeContext)
       if (accessible === NO_WORD_AT_POINT) return null
       if (accessible) {
         onCaptureReady?.()

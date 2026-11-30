@@ -8,6 +8,7 @@
 extern "C" int dictol_read_mac_accessible_text(double x, double y, int include_context,
                                                  uint8_t **output, size_t *output_length);
 extern "C" void dictol_free_mac_accessible_text(uint8_t *bytes);
+extern "C" int dictol_read_mac_accessible_selection(uint8_t **output, size_t *output_length);
 
 // Shared by the N-API worker and its completion callback until the promise settles.
 struct AccessibilityWork {
@@ -16,6 +17,7 @@ struct AccessibilityWork {
     double x;
     double y;
     bool include_context;
+    bool selection;
     uint8_t *json;
     size_t json_length;
     int result;
@@ -32,8 +34,10 @@ static napi_value make_error(napi_env env, const char *message) {
 // Run synchronous Accessibility calls on a worker without using JavaScript APIs.
 static void execute_lookup(napi_env, void *data) {
     auto *work = static_cast<AccessibilityWork *>(data);
-    work->result = dictol_read_mac_accessible_text(work->x, work->y, work->include_context ? 1 : 0,
-                                                   &work->json, &work->json_length);
+    work->result = work->selection
+        ? dictol_read_mac_accessible_selection(&work->json, &work->json_length)
+        : dictol_read_mac_accessible_text(work->x, work->y, work->include_context ? 1 : 0,
+                                          &work->json, &work->json_length);
 }
 
 // Back on the JavaScript thread, parse the native JSON and settle the promise.
@@ -115,12 +119,20 @@ static napi_value read_accessible_text(napi_env env, napi_callback_info info) {
     return schedule_lookup(env, work, "readAccessibleText");
 }
 
+static napi_value read_accessible_selection(napi_env env, napi_callback_info info) {
+    auto *work = new AccessibilityWork{};
+    work->selection = true;
+    return schedule_lookup(env, work, "readAccessibleSelection");
+}
+
 static napi_value initialize(napi_env env, napi_value exports) {
     napi_property_descriptor properties[] = {
         {"readAccessibleText", nullptr, read_accessible_text, nullptr, nullptr, nullptr,
+         napi_default, nullptr},
+        {"readAccessibleSelection", nullptr, read_accessible_selection, nullptr, nullptr, nullptr,
          napi_default, nullptr}
     };
-    napi_define_properties(env, exports, 1, properties);
+    napi_define_properties(env, exports, 2, properties);
     return exports;
 }
 

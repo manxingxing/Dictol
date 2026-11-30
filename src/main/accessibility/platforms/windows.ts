@@ -4,7 +4,8 @@ import type { OcrLookupMode } from '../../app-runtime'
 import type { AccessibleTextLookup } from '../types'
 
 export async function readAccessibleTextAtCursor(
-  mode: OcrLookupMode
+  mode: OcrLookupMode,
+  includeContext = mode === 'ai'
 ): Promise<AccessibleTextLookup> {
   const pointer = screen.getCursorScreenPoint()
   const physical = screen.dipToScreenPoint(pointer)
@@ -12,7 +13,7 @@ export async function readAccessibleTextAtCursor(
   // const startedAt = performance.now()
   let timeout: ReturnType<typeof setTimeout> | undefined
   const lookup = await Promise.race([
-    readAccessibleText(physical.x, physical.y, mode === 'ai'),
+    readAccessibleText(physical.x, physical.y, includeContext),
     new Promise<null>((resolve) => {
       timeout = setTimeout(() => resolve(null), 1_200)
     })

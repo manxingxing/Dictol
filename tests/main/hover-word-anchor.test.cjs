@@ -49,7 +49,7 @@ for (const mode of ['dictionary', 'ai']) {
     }
     compiled._compile(output.code, __filename)
     const action = new compiled.exports.SelectionExplanationAction({
-      appConfig: { load: () => ({ ocr: ocrConfig }) },
+      appConfig: { load: () => ({ ocr: ocrConfig, aiLookup: { enabled: true } }) },
       windowManager: { hideOcrHighlight() {}, showOcrHighlight() {} }
     })
     Object.assign(action, explanation)

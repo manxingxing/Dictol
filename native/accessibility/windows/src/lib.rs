@@ -40,8 +40,8 @@ impl Task for ReadAccessibleTextTask {
         match ui_automation::read_accessible_text(self.x, self.y, self.include_context) {
             Ok(Some(result)) => Ok(AccessibleLookup {
                 result: Some(AccessibleText {
-                    text: self.include_context.then_some(result.text),
-                    offset: self.include_context.then_some(result.offset),
+                    text: result.text,
+                    offset: result.offset,
                     word: result.word,
                     x: result.x,
                     y: result.y,
@@ -81,4 +81,64 @@ pub fn read_accessible_text(
         y: y.round() as i32,
         include_context: include_context.unwrap_or(false),
     })
+}
+
+#[cfg(windows)]
+#[napi(object)]
+pub struct AccessibleSelection {
+    pub text: String,
+    pub start: u32,
+    pub end: u32,
+    pub program_name: String,
+}
+
+#[cfg(windows)]
+#[napi(object)]
+pub struct AccessibleSelectionLookup {
+    pub result: Option<AccessibleSelection>,
+    pub failure: Option<String>,
+}
+
+#[cfg(windows)]
+pub struct ReadAccessibleSelectionTask;
+
+#[cfg(windows)]
+impl Task for ReadAccessibleSelectionTask {
+    type Output = AccessibleSelectionLookup;
+    type JsValue = AccessibleSelectionLookup;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        match ui_automation::read_accessible_selection() {
+            Ok(Some(selection)) => Ok(AccessibleSelectionLookup {
+                result: Some(AccessibleSelection {
+                    text: selection.text,
+                    start: selection.start,
+                    end: selection.end,
+                    program_name: selection.program_name,
+                }),
+                failure: None,
+            }),
+            Ok(None) => Ok(AccessibleSelectionLookup {
+                result: None,
+                failure: Some("selection-unavailable".into()),
+            }),
+            Err(error) => Ok(AccessibleSelectionLookup {
+                result: None,
+                failure: Some(format!("uia-error: {error}")),
+            }),
+        }
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[cfg(windows)]
+#[napi(
+    js_name = "readAccessibleSelection",
+    ts_return_type = "Promise<AccessibleSelectionLookup>"
+)]
+pub fn read_accessible_selection() -> AsyncTask<ReadAccessibleSelectionTask> {
+    AsyncTask::new(ReadAccessibleSelectionTask)
 }
