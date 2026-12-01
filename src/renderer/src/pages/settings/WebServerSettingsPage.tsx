@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import {
   AlertCircle,
   Check,
+  ChevronsUpDown,
   Copy,
   ExternalLink,
   Eye,
@@ -14,7 +15,16 @@ import { toast } from 'sonner'
 
 import { SettingsList, SettingsRow, SettingsSection } from '@/components/settings/SettingsSection'
 import { Button } from '@/components/ui/button'
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList
+} from '@/components/ui/command'
 import { Input } from '@/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Switch } from '@/components/ui/switch'
 import { useDictionarySearchGroups } from '@/hooks/use-dictionary-entries'
 import {
@@ -59,11 +69,14 @@ export function WebServerSettingsPage(): React.JSX.Element {
   const [showToken, setShowToken] = useState(false)
   const [selectedLanUrl, setSelectedLanUrl] = useState<string | null>(null)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const [groupPickerOpen, setGroupPickerOpen] = useState(false)
 
   const busy =
     saveConfig.isPending || startServer.isPending || stopServer.isPending || restartServer.isPending
 
   const config = status?.config
+  const selectedGroupId = config?.dictionaryGroupId?.toString()
+  const selectedGroup = groups.find((group) => group.id === selectedGroupId)
   const portValue = portDraft ?? (config ? String(config.port) : '')
   const tokenValue = tokenDraft ?? config?.authToken ?? ''
   const portDirty = config !== undefined && portDraft !== null && portDraft !== String(config.port)
@@ -153,11 +166,11 @@ export function WebServerSettingsPage(): React.JSX.Element {
     )
   }
 
-  const handleGroupChange = async (event: React.ChangeEvent<HTMLSelectElement>): Promise<void> => {
+  const handleGroupChange = async (groupId: string | undefined): Promise<void> => {
     if (!config) return
-    const raw = event.target.value
-    const dictionaryGroupId = raw ? Number(raw) : undefined
-    await commitConfig({ ...config, dictionaryGroupId }, '开放词典范围已更新')
+    const dictionaryGroupId = groupId === undefined ? undefined : Number(groupId)
+    const ok = await commitConfig({ ...config, dictionaryGroupId }, '开放词典范围已更新')
+    if (ok) setGroupPickerOpen(false)
   }
 
   const handleToggleAuth = async (checked: boolean): Promise<void> => {
@@ -432,20 +445,69 @@ export function WebServerSettingsPage(): React.JSX.Element {
           </SettingsRow>
 
           <SettingsRow label="开放的词典组">
-            <select
-              aria-label="开放的词典组"
-              className="h-9 min-w-44 rounded-md border border-input bg-background px-3 text-sm shadow-sm outline-none focus:ring-2 focus:ring-ring"
-              disabled={busy}
-              onChange={(event) => void handleGroupChange(event)}
-              value={config.dictionaryGroupId !== undefined ? String(config.dictionaryGroupId) : ''}
-            >
-              <option value="">全部词典</option>
-              {groups.map((group) => (
-                <option key={group.id} value={group.id}>
-                  {group.name}（{group.dictionaryCount} 本）
-                </option>
-              ))}
-            </select>
+            <Popover open={groupPickerOpen} onOpenChange={setGroupPickerOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  aria-expanded={groupPickerOpen}
+                  aria-label="开放的词典组"
+                  className="w-56 max-w-[60vw] min-w-20 justify-between border border-input bg-background font-normal shadow-xs hover:bg-background"
+                  disabled={busy}
+                  role="combobox"
+                  variant="outline"
+                >
+                  <span className="truncate">
+                    {selectedGroup
+                      ? `${selectedGroup.name}（${selectedGroup.dictionaryCount} 本）`
+                      : '全部词典'}
+                  </span>
+                  <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] p-0">
+                <Command>
+                  <CommandInput disabled={busy} placeholder="搜索词典组..." />
+                  <CommandList className="max-h-[min(18rem,50vh)]">
+                    <CommandEmpty>没有找到匹配的词典组。</CommandEmpty>
+                    <CommandGroup>
+                      <CommandItem
+                        disabled={busy}
+                        value="全部词典"
+                        onSelect={() => void handleGroupChange(undefined)}
+                      >
+                        <Check
+                          className={
+                            config.dictionaryGroupId === undefined
+                              ? 'size-4 opacity-100'
+                              : 'size-4 opacity-0'
+                          }
+                        />
+                        全部词典
+                      </CommandItem>
+                      {groups.map((group) => (
+                        <CommandItem
+                          key={group.id}
+                          disabled={busy}
+                          keywords={[group.name]}
+                          value={group.id}
+                          onSelect={() => void handleGroupChange(group.id)}
+                        >
+                          <Check
+                            className={
+                              selectedGroupId === group.id
+                                ? 'size-4 opacity-100'
+                                : 'size-4 opacity-0'
+                            }
+                          />
+                          <span className="truncate">
+                            {group.name}（{group.dictionaryCount} 本）
+                          </span>
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  </CommandList>
+                </Command>
+              </PopoverContent>
+            </Popover>
           </SettingsRow>
         </SettingsList>
       </SettingsSection>
