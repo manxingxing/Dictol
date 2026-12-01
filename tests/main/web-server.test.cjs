@@ -375,6 +375,8 @@ test('Hono web app reads SQLite readonly, live-updates groups, enforces startup 
   mkdirSync(dict3Dir, { recursive: true })
   mkdirSync(rendererRoot, { recursive: true })
   writeFileSync(path.join(rendererRoot, 'web.html'), '<!doctype html><title>Dictol Web</title>')
+  writeFileSync(path.join(rendererRoot, 'favicon.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+  writeFileSync(path.join(rendererRoot, 'favicon.ico'), Buffer.from([0x00, 0x00, 0x01, 0x00]))
   writeFileSync(path.join(dict1Dir, 'style.css'), '.sense { color: green; }')
   writeFileSync(path.join(dict1Dir, 'override.txt'), 'companion-override')
 
@@ -608,10 +610,18 @@ test('Hono web app reads SQLite readonly, live-updates groups, enforces startup 
       ['2']
     )
 
-    // Static web.html served at root
+    // Static web.html & public favicons served without auth
     const homeResp = await handle.app.request('/')
     assert.equal(homeResp.status, 200)
     assert.match(await homeResp.text(), /Dictol Web/)
+
+    const faviconPngResp = await handle.app.request('/favicon.png')
+    assert.equal(faviconPngResp.status, 200)
+    assert.equal(faviconPngResp.headers.get('content-type'), 'image/png')
+
+    const faviconIcoResp = await handle.app.request('/favicon.ico')
+    assert.equal(faviconIcoResp.status, 200)
+    assert.equal(faviconIcoResp.headers.get('content-type'), 'image/x-icon')
   } finally {
     await handle.dispose()
     db.close()
