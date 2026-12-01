@@ -230,27 +230,16 @@ export function WebServerSettingsPage(): React.JSX.Element {
         description=""
       >
         <SettingsList>
-          <SettingsRow label='Web 词典服务' description="在本机启动一个 Web 服务，允许其他设备通过浏览器访问查词功能">
-            <div className="flex items-center gap-2">
-              <span
-                aria-hidden="true"
-                className={`size-2 rounded-full ${
-                  status.running ? 'bg-primary' : 'bg-border-strong bg-muted-foreground/40'
-                }`}
-              />
-              <Button
-                disabled={busy}
-                onClick={() => void handleToggleRunning()}
-                size="sm"
-                type="button"
-                variant={status.running ? 'outline' : 'default'}
-              >
-                {(startServer.isPending || stopServer.isPending) && (
-                  <LoaderCircle className="mr-1.5 size-3.5 animate-spin" />
-                )}
-                {status.running ? '停止服务' : '启动服务'}
-              </Button>
-            </div>
+          <SettingsRow
+            label="Web 词典服务"
+            description="在本机启动一个 Web 服务，允许其他设备通过浏览器访问查词功能"
+          >
+            <Switch
+              aria-label="Web 词典服务"
+              checked={status.running}
+              disabled={busy}
+              onCheckedChange={() => void handleToggleRunning()}
+            />
           </SettingsRow>
 
           {status.needsRestart && status.running && (
