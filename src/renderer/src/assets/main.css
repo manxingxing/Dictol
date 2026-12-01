@@ -360,6 +360,12 @@ body [data-sonner-toaster].toaster [data-sonner-toast] * {
   background: transparent;
 }
 
+.titlebar-search-anchor {
+  @media (prefers-reduced-motion: no-preference) {
+    transition: max-width 150ms ease-out;
+  }
+}
+
 .titlebar-search-trigger {
   border-color: var(--border-strong);
   background: color-mix(in srgb, var(--card) 66%, transparent);

@@ -291,7 +291,7 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
   return (
     <div
       ref={anchorRef}
-      className="no-drag min-w-0 flex-1 sm:max-w-[360px]"
+      className="no-drag titlebar-search-anchor min-w-0 flex-1 max-w-[400px]"
       style={{ height: MAIN_WINDOW_TITLEBAR_CONTROL_HEIGHT }}
     >
       <button
