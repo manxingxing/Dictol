@@ -53,6 +53,7 @@ body#dictol-aggregate[data-layout='vertical'] {
 .dictol-dictionary-entry {
   position: relative;
   isolation: isolate;
+  transform: translateZ(0);
   container: dictol-dictionary-entry / inline-size;
   padding: 12px;
 }
