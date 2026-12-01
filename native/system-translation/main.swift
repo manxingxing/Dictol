@@ -22,7 +22,8 @@ private struct TranslationView: View {
 
     private var source: Locale.Language? {
         let identifier = input.sourceLanguage == "auto"
-            ? detectSourceLanguage(input.text) : input.sourceLanguage
+            ? detectSourceLanguage(input.text, excluding: input.targetLanguage)
+            : input.sourceLanguage
         return identifier.map(Locale.Language.init(identifier:))
     }
 
@@ -50,14 +51,32 @@ private struct TranslationView: View {
     }
 }
 
-private func detectSourceLanguage(_ text: String) -> String? {
+private let supportedLanguages: [NLLanguage: String] = [
+    .simplifiedChinese: "zh",
+    .traditionalChinese: "zh",
+    .english: "en",
+    .japanese: "ja",
+    .korean: "ko",
+    .french: "fr",
+    .german: "de",
+]
+
+/// 将自动检测限定在应用支持的语言内，减少短文本因概率被无关语言稀释而回退 nil 的情况；
+/// 把握不足或命中目标语言时仍返回 nil，交由系统翻译自行判断。
+private func detectSourceLanguage(_ text: String, excluding targetLanguage: String) -> String? {
     let recognizer = NLLanguageRecognizer()
+    recognizer.languageConstraints = Array(supportedLanguages.keys)
     recognizer.processString(text)
-    guard let language = recognizer.dominantLanguage,
-          let confidence = recognizer.languageHypotheses(withMaximum: 1)[language],
-          confidence >= 0.4 else { return nil }
-    let identifier = language.rawValue.hasPrefix("zh") ? "zh" : language.rawValue
-    return ["zh", "en", "ja", "ko", "fr", "de"].contains(identifier) ? identifier : nil
+    var scores: [String: Double] = [:]
+    for (language, probability) in recognizer.languageHypotheses(withMaximum: supportedLanguages.count) {
+        if let identifier = supportedLanguages[language] {
+            scores[identifier, default: 0] += probability
+        }
+    }
+    guard let best = scores.max(by: { $0.value < $1.value }),
+          best.value >= 0.4,
+          best.key != targetLanguage else { return nil }
+    return best.key
 }
 
 @MainActor
