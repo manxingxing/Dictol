@@ -18,6 +18,7 @@ import { AboutPage } from '@/pages/settings/AboutPage'
 import { AiLookupSettingsPage } from '@/pages/settings/AiLookupSettingsPage'
 import { AppearanceSettingsPage } from '@/pages/settings/AppearanceSettingsPage'
 import { KeyboardSettingsPage } from '@/pages/settings/KeyboardSettingsPage'
+import { MacosPermissionsSettingsPage } from '@/pages/settings/MacosPermissionsSettingsPage'
 import { TranslationSettingsPage } from '@/pages/settings/TranslationSettingsPage'
 import { TtsSettingsPage } from '@/pages/settings/TtsSettingsPage'
 import { WebServerSettingsPage } from '@/pages/settings/WebServerSettingsPage'
@@ -77,6 +78,7 @@ export const router = createHashRouter([
           { path: 'tts', element: <TtsSettingsPage /> },
           { path: 'web-server', element: <WebServerSettingsPage /> },
           { path: 'keyboard', element: <KeyboardSettingsPage /> },
+          { path: 'permissions', element: <MacosPermissionsSettingsPage /> },
           { path: 'about', element: <AboutPage /> }
         ]
       },

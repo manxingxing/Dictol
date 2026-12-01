@@ -65,7 +65,9 @@ export function AppLayout(): React.JSX.Element {
     return window.dictol.wordCapture.onEvent((event) => {
       if (event.type === 'permission-required') {
         toast.warning('需要开启辅助功能权限，才能读取其他软件中选中的文字。')
-        void navigate('/settings/capture')
+        void navigate(
+          window.dictol.platform === 'darwin' ? '/settings/permissions' : '/settings/capture'
+        )
         return
       }
       if (event.type === 'empty') {

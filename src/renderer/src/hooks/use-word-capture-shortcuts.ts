@@ -60,3 +60,37 @@ export function useUpdateOcrShortcut(): UseMutationResult<
     onSuccess: (result) => queryClient.setQueryData(wordCaptureStatusQueryKey, result.status)
   })
 }
+
+export function useRequestWordCaptureAccess(): UseMutationResult<WordCaptureStatus, Error, void> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async () => {
+      const status = await window.dictol.wordCapture.requestAccess()
+      if (!status) throw new Error('无法请求辅助功能权限。')
+      return status
+    },
+    onSuccess: (status) => queryClient.setQueryData(wordCaptureStatusQueryKey, status)
+  })
+}
+
+export function useOpenInputMonitoringSettings(): UseMutationResult<void, Error, void> {
+  return useMutation({
+    mutationFn: async () => {
+      const result = await window.dictol.wordCapture.openInputMonitoringSettings()
+      if (!result?.ok) {
+        throw new Error(result?.error ?? '无法打开输入监控设置。')
+      }
+    }
+  })
+}
+
+export function useOpenScreenCaptureSettings(): UseMutationResult<void, Error, void> {
+  return useMutation({
+    mutationFn: async () => {
+      const result = await window.dictol.wordCapture.openScreenCaptureSettings()
+      if (!result?.ok) {
+        throw new Error(result?.error ?? '无法打开屏幕录制设置。')
+      }
+    }
+  })
+}

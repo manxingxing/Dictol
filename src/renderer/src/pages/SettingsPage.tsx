@@ -5,6 +5,7 @@ import {
   Languages,
   MousePointer2,
   ScanText,
+  ShieldCheck,
   Sparkles,
   SunMoon,
   Volume2
@@ -22,20 +23,25 @@ const settingsNavigation = [
   { label: '朗读', path: 'tts', icon: Volume2 },
   { label: 'Web 服务', path: 'web-server', icon: Globe },
   { label: '快捷键', path: 'keyboard', icon: Keyboard },
+  { label: 'macOS 权限', path: 'permissions', icon: ShieldCheck, platform: 'darwin' as const },
   { label: '关于', path: 'about', icon: Info }
 ]
 
 export function SettingsPage(): React.JSX.Element {
   const { pathname } = useLocation()
+  const platform = typeof window !== 'undefined' ? window.dictol?.platform : undefined
+  const visibleNavigation = settingsNavigation.filter(
+    (item) => !item.platform || item.platform === platform
+  )
   const currentPage =
-    settingsNavigation.find(({ path }) => pathname === `/settings/${path}`) ?? settingsNavigation[0]
+    visibleNavigation.find(({ path }) => pathname === `/settings/${path}`) ?? visibleNavigation[0]
 
   return (
     <section className="flex h-full min-h-0 bg-background">
       <aside className="flex h-full w-40 shrink-0 flex-col overflow-y-auto bg-[var(--panel-background)] px-3 py-5 md:w-48 lg:w-56">
         <p className="px-1 text-lg font-semibold">设置</p>
         <nav aria-label="设置页面" className="mt-6 flex flex-col gap-1">
-          {settingsNavigation.map(({ label, path, icon: Icon }) => (
+          {visibleNavigation.map(({ label, path, icon: Icon }) => (
             <NavLink
               className={({ isActive }) =>
                 cn(

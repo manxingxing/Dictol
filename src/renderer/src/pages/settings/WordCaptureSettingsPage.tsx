@@ -1,14 +1,6 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import {
-  Check,
-  CheckCircle2,
-  CircleAlert,
-  ChevronsUpDown,
-  Settings,
-  ShieldAlert,
-  Trash2
-} from 'lucide-react'
+import { Check, CircleAlert, ChevronsUpDown, Settings, Trash2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -46,7 +38,6 @@ export function WordCaptureSettingsPage(): React.JSX.Element {
   const queryClient = useQueryClient()
   const captureStatusQuery = useWordCaptureStatus()
   const captureStatus = captureStatusQuery.data
-  const [screenCaptureSettingsError, setScreenCaptureSettingsError] = useState<string | null>(null)
   const [savingSelectionLookup, setSavingSelectionLookup] = useState(false)
   const [savingSelectionGroup, setSavingSelectionGroup] = useState(false)
   const [selectionGroupPickerOpen, setSelectionGroupPickerOpen] = useState(false)
@@ -54,10 +45,6 @@ export function WordCaptureSettingsPage(): React.JSX.Element {
   const [selectionLookupError, setSelectionLookupError] = useState<string | null>(null)
   const [selectionGroupError, setSelectionGroupError] = useState<string | null>(null)
   const [excludedProgramsError, setExcludedProgramsError] = useState<string | null>(null)
-  const [openingInputMonitoringSettings, setOpeningInputMonitoringSettings] = useState(false)
-  const [inputMonitoringSettingsError, setInputMonitoringSettingsError] = useState<string | null>(
-    null
-  )
 
   const setCaptureStatus = (status: WordCaptureStatus): void => {
     if (status) queryClient.setQueryData(wordCaptureStatusQueryKey, status)
@@ -327,138 +314,6 @@ export function WordCaptureSettingsPage(): React.JSX.Element {
               </SettingsRow>
             )}
           </SettingsList>
-
-          {window.dictol.platform === 'darwin' && (
-            <div className="overflow-hidden rounded-lg border border-border">
-              <div className="border-b border-border bg-muted/30 px-4 py-3">
-                <p className="text-sm font-medium">macOS 权限</p>
-                <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                  需要以下权限读取选区、鼠标下文字，并响应跨应用取词
-                </p>
-              </div>
-
-              <div className="flex items-start justify-between gap-6 px-4 py-4">
-                <div className="flex min-w-0 gap-3">
-                  {captureStatus.trusted ? (
-                    <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-primary" />
-                  ) : (
-                    <ShieldAlert className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-                  )}
-                  <div>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <p className="text-sm font-medium">辅助功能</p>
-                      <span className="text-xs text-muted-foreground">
-                        {captureStatus.trusted ? '已开启' : '尚未开启'}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                      用于读取其他应用中的选中文本，以及鼠标下的文字和位置。
-                    </p>
-                    {!captureStatus.trusted && (
-                      <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                        点击“开启辅助功能”，然后在系统设置中允许 Dictol。
-                      </p>
-                    )}
-                  </div>
-                </div>
-                {!captureStatus.trusted && (
-                  <Button
-                    className="shrink-0"
-                    onClick={() => {
-                      void window.dictol.wordCapture.requestAccess().then(setCaptureStatus)
-                    }}
-                    size="sm"
-                    variant="outline"
-                  >
-                    开启辅助功能
-                  </Button>
-                )}
-              </div>
-
-              <div className="flex items-start justify-between gap-6 border-t border-border px-4 py-4">
-                <div className="flex min-w-0 gap-3">
-                  <ShieldAlert className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-                  <div>
-                    <p className="text-sm font-medium">输入监控</p>
-                    <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                      用于感知划词结束和弹窗外点击，改善划词工具栏与解释弹窗体验。
-                      <span className="mt-1 block">Dictol 不保存或上传键盘输入。</span>
-                    </p>
-                    <ol className="mt-2 list-decimal space-y-0.5 pl-4 text-xs leading-5 text-muted-foreground">
-                      <li>打开“输入监控”设置。</li>
-                      <li>在应用列表中开启 Dictol。</li>
-                      <li>退出并重新打开 Dictol。</li>
-                    </ol>
-                    {inputMonitoringSettingsError && (
-                      <FieldError className="mt-2 text-xs leading-5">
-                        {inputMonitoringSettingsError}
-                      </FieldError>
-                    )}
-                  </div>
-                </div>
-                <Button
-                  className="shrink-0"
-                  disabled={openingInputMonitoringSettings}
-                  onClick={() => {
-                    setInputMonitoringSettingsError(null)
-                    setOpeningInputMonitoringSettings(true)
-                    void window.dictol.wordCapture
-                      .openInputMonitoringSettings()
-                      .then((result) => {
-                        if (!result?.ok) {
-                          setInputMonitoringSettingsError(result?.error ?? '无法打开输入监控设置。')
-                        }
-                      })
-                      .finally(() => setOpeningInputMonitoringSettings(false))
-                  }}
-                  size="sm"
-                  variant="outline"
-                >
-                  {openingInputMonitoringSettings ? '正在打开…' : '打开输入监控设置'}
-                </Button>
-              </div>
-              <div className="flex items-start justify-between gap-6 border-t border-border px-4 py-4">
-                <div className="flex min-w-0 gap-3">
-                  {captureStatus.screenCapturePermission === 'granted' ? (
-                    <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-primary" />
-                  ) : (
-                    <ShieldAlert className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-                  )}
-                  <div>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <p className="text-sm font-medium">屏幕录制</p>
-                      <span className="text-xs text-muted-foreground">
-                        {captureStatus.screenCapturePermission === 'granted' ? '已开启' : '未开启'}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                      用于识别图片或者视频中的文字和位置
-                    </p>
-                    {screenCaptureSettingsError && (
-                      <p className="mt-2 text-xs text-destructive" role="alert">
-                        {screenCaptureSettingsError}
-                      </p>
-                    )}
-                  </div>
-                </div>
-                <Button
-                  className="shrink-0"
-                  onClick={() => {
-                    setScreenCaptureSettingsError(null)
-                    void window.dictol.wordCapture.openScreenCaptureSettings().then((result) => {
-                      if (!result?.ok) {
-                        setScreenCaptureSettingsError(result?.error ?? '无法打开屏幕录制设置。')
-                      }
-                    })
-                  }}
-                  size="sm"
-                  variant="outline"
-                >
-                  打开屏幕录制设置
-                </Button>
-              </div>
-            </div>
-          )}
         </div>
       )}
     </SettingsSection>
