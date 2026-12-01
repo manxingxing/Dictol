@@ -225,41 +225,15 @@ export function WebServerSettingsPage(): React.JSX.Element {
 
   return (
     <div>
-      <SettingsSection
-        title="服务状态"
-        description="通过浏览器在本机或局域网内的手机上查阅已导入词典，仅提供只读查词，不支持远程朗读与词典管理。"
-      >
+      <SettingsSection title="服务状态">
         <SettingsList>
-          <SettingsRow
-            label={status.running ? 'Web 词典服务运行中' : 'Web 词典服务未启动'}
-            description={
-              status.running
-                ? config.allowLan
-                  ? `已开放局域网访问 · 监听 0.0.0.0:${config.port}`
-                  : `仅本机可访问 · 监听 127.0.0.1:${config.port}`
-                : '启动后可在浏览器中查阅本地已导入词典'
-            }
-          >
-            <div className="flex items-center gap-2">
-              <span
-                aria-hidden="true"
-                className={`size-2 rounded-full ${
-                  status.running ? 'bg-primary' : 'bg-border-strong bg-muted-foreground/40'
-                }`}
-              />
-              <Button
-                disabled={busy}
-                onClick={() => void handleToggleRunning()}
-                size="sm"
-                type="button"
-                variant={status.running ? 'outline' : 'default'}
-              >
-                {(startServer.isPending || stopServer.isPending) && (
-                  <LoaderCircle className="mr-1.5 size-3.5 animate-spin" />
-                )}
-                {status.running ? '停止服务' : '启动服务'}
-              </Button>
-            </div>
+          <SettingsRow label="Web 词典服务">
+            <Switch
+              aria-label="Web 词典服务"
+              checked={status.running}
+              disabled={busy}
+              onCheckedChange={() => void handleToggleRunning()}
+            />
           </SettingsRow>
 
           {status.needsRestart && status.running && (
@@ -407,7 +381,7 @@ export function WebServerSettingsPage(): React.JSX.Element {
         <SettingsList>
           <SettingsRow
             label="监听端口"
-            description={`有效范围 ${MIN_WEB_SERVER_PORT}–${MAX_WEB_SERVER_PORT}，修改后运行中的服务会自动重启监听`}
+            description={`有效范围 ${MIN_WEB_SERVER_PORT}–${MAX_WEB_SERVER_PORT}`}
           >
             <div className="flex items-center gap-2">
               <Input
@@ -441,7 +415,7 @@ export function WebServerSettingsPage(): React.JSX.Element {
 
           <SettingsRow
             label="允许局域网访问"
-            description="关闭时仅本机（127.0.0.1）可访问；开启后同一 Wi-Fi 下的手机和平板均可访问"
+            description={ config.allowLan ? '同一局域网内的设备均可访问' : '仅本机可访问' }
           >
             <Switch
               aria-label="允许局域网访问"
@@ -451,10 +425,7 @@ export function WebServerSettingsPage(): React.JSX.Element {
             />
           </SettingsRow>
 
-          <SettingsRow
-            label="开放的词典组"
-            description="指定 Web 端可查询的词典范围，Web 页面不展示词典组筛选；调整词典组成员即时生效"
-          >
+          <SettingsRow label="开放的词典组">
             <select
               aria-label="开放的词典组"
               className="h-9 min-w-44 rounded-md border border-input bg-background px-3 text-sm shadow-sm outline-none focus:ring-2 focus:ring-ring"
@@ -462,7 +433,7 @@ export function WebServerSettingsPage(): React.JSX.Element {
               onChange={(event) => void handleGroupChange(event)}
               value={config.dictionaryGroupId !== undefined ? String(config.dictionaryGroupId) : ''}
             >
-              <option value="">全部已启用词典</option>
+              <option value="">全部词典</option>
               {groups.map((group) => (
                 <option key={group.id} value={group.id}>
                   {group.name}（{group.dictionaryCount} 本）
@@ -477,7 +448,7 @@ export function WebServerSettingsPage(): React.JSX.Element {
         <SettingsList>
           <SettingsRow
             label="启用访问密码"
-            description="开启后局域网设备打开 Web 页面需先验证密码，修改后即时生效"
+            // description="开启后局域网设备打开 Web 页面需先验证密码，修改后即时生效"
           >
             <Switch
               aria-label="启用访问密码"
@@ -491,7 +462,7 @@ export function WebServerSettingsPage(): React.JSX.Element {
             <SettingsRow
               className="flex-wrap sm:flex-nowrap"
               label="访问密码 / Token"
-              description="支持自定义密码或一键随机生成；扫描上方二维码可自动完成验证"
+              description="在其他设备上输入访问密码，或者扫描上方二维码可自动完成验证"
             >
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative">
