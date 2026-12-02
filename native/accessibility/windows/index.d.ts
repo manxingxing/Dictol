@@ -5,22 +5,6 @@ export interface AccessibleLookup {
   failure?: string
 }
 
-export interface AccessibleText {
-  text?: string
-  offset?: number
-  word: string
-  x: number
-  y: number
-  width: number
-  height: number
-}
-
-export declare function readAccessibleText(
-  x: number,
-  y: number,
-  includeContext?: boolean | undefined | null
-): Promise<AccessibleLookup>
-
 export interface AccessibleSelection {
   text: string
   start: number
@@ -33,4 +17,16 @@ export interface AccessibleSelectionLookup {
   failure?: string
 }
 
+export interface AccessibleText {
+  text?: string
+  offset?: number
+  word: string
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 export declare function readAccessibleSelection(): Promise<AccessibleSelectionLookup>
+
+export declare function readAccessibleText(x: number, y: number, includeContext?: boolean | undefined | null): Promise<AccessibleLookup>
