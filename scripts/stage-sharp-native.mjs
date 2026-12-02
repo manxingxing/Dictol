@@ -1,11 +1,12 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
+
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { runNpm } from './run-npm.mjs'
 
 const root = join(import.meta.dirname, '..')
-const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 
 export default function stageSharpNative(context) {
   const platform = context.electronPlatformName
@@ -37,8 +38,7 @@ export default function stageSharpNative(context) {
 
     const stagingPath = mkdtempSync(join(tmpdir(), 'dictol-sharp-'))
     try {
-      const tarball = execFileSync(
-        npm,
+      const tarball = runNpm(
         ['pack', `${name}@${version}`, '--pack-destination', stagingPath, '--silent'],
         { cwd: root, encoding: 'utf8' }
       ).trim()

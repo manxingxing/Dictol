@@ -3,21 +3,25 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, renameSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
+import { getNativeBuildTarget } from './build-target.mjs'
+import { parseArgs } from 'node:util'
 
 const rootDirectory = join(import.meta.dirname, '..')
 const packageDirectory = join(rootDirectory, 'node_modules', 'adblock-rs')
 const jsDirectory = join(packageDirectory, 'js')
 const addonPath = join(jsDirectory, 'index.node')
-const cargoCpArtifact = join(rootDirectory, 'node_modules', '.bin', 'cargo-cp-artifact')
-const windowsTarget = 'x86_64-pc-windows-msvc'
+const cargoCpArtifact = join(
+  rootDirectory,
+  'node_modules',
+  'cargo-cp-artifact',
+  'bin',
+  'cargo-cp-artifact.js'
+)
 
 if (process.platform === 'darwin') process.env.MACOSX_DEPLOYMENT_TARGET ??= '13.0'
 
-const targetArgumentIndex = process.argv.indexOf('--target')
-const target =
-  targetArgumentIndex === -1
-    ? process.env.DICTOL_ADBLOCK_TARGET
-    : process.argv[targetArgumentIndex + 1]
+const { values } = parseArgs({ options: { target: { type: 'string' } } })
+const target = getNativeBuildTarget(values.target ?? process.env.DICTOL_ADBLOCK_TARGET)
 
 if (!existsSync(packageDirectory)) {
   throw new Error('adblock-rs is not installed; run npm install first')
@@ -27,13 +31,8 @@ const previousAddonPath = `${addonPath}.previous`
 if (existsSync(addonPath)) renameSync(addonPath, previousAddonPath)
 
 try {
-  if (!target) {
-    runHostBuild()
-  } else if (target === windowsTarget) {
-    runWindowsCrossBuild()
-  } else {
-    runRustTargetBuild(target)
-  }
+  runRustTargetBuild(target)
+  verifyAddon(target)
 } catch (error) {
   if (existsSync(addonPath)) unlinkSync(addonPath)
   if (existsSync(previousAddonPath)) renameSync(previousAddonPath, addonPath)
@@ -42,45 +41,6 @@ try {
 
 if (existsSync(previousAddonPath)) unlinkSync(previousAddonPath)
 
-verifyAddon(target)
-
-function runHostBuild() {
-  run('npm', ['--prefix', packageDirectory, 'run', 'build-release'])
-}
-
-function runWindowsCrossBuild() {
-  if (process.platform === 'win32') {
-    run('npm', ['--prefix', packageDirectory, 'run', 'build-release', '--', '--target', target])
-    return
-  }
-
-  const environment = {
-    ...process.env,
-    // adblock-rs pins a Rust toolchain that does not necessarily have the
-    // target installed. The existing Dictol cross-build setup uses stable.
-    RUSTUP_TOOLCHAIN: process.env.DICTOL_RUST_TOOLCHAIN ?? 'stable'
-  }
-
-  run(
-    cargoCpArtifact,
-    [
-      '-a',
-      'cdylib',
-      'adblock-rs',
-      'index.node',
-      '--',
-      'cargo',
-      'xwin',
-      'build',
-      '--message-format=json-render-diagnostics',
-      '--release',
-      '--target',
-      target
-    ],
-    { cwd: jsDirectory, env: environment }
-  )
-}
-
 function runRustTargetBuild(rustTarget) {
   const environment = {
     ...process.env,
@@ -88,8 +48,9 @@ function runRustTargetBuild(rustTarget) {
   }
 
   run(
-    cargoCpArtifact,
+    process.execPath,
     [
+      cargoCpArtifact,
       '-a',
       'cdylib',
       'adblock-rs',
@@ -108,11 +69,26 @@ function runRustTargetBuild(rustTarget) {
 
 function verifyAddon(rustTarget) {
   const addon = readFileSync(addonPath)
-  if (rustTarget === windowsTarget && !isWindowsX64Pe(addon)) {
+  const platform = rustTarget
+    ? rustTarget.includes('windows')
+      ? 'win32'
+      : rustTarget.includes('darwin')
+        ? 'darwin'
+        : rustTarget.includes('linux')
+          ? 'linux'
+          : undefined
+    : process.platform
+  if (platform === 'win32' && !isWindowsX64Pe(addon)) {
     throw new Error(`adblock-rs addon is not a Windows x64 PE binary: ${addonPath}`)
   }
-  if (rustTarget !== windowsTarget && !isMachO(addon)) {
+  if (platform === 'darwin' && !isMachO(addon)) {
     throw new Error(`adblock-rs addon is not a macOS Mach-O binary: ${addonPath}`)
+  }
+  if (platform === 'linux' && addon.toString('hex', 0, 4) !== '7f454c46') {
+    throw new Error(`adblock-rs addon is not a Linux ELF binary: ${addonPath}`)
+  }
+  if (!['win32', 'darwin', 'linux'].includes(platform)) {
+    throw new Error(`Cannot verify adblock-rs addon for target: ${rustTarget ?? process.platform}`)
   }
 
   console.log(

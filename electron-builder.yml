@@ -138,16 +138,12 @@ win:
     - node_modules/@img/sharp-win32-x64/**
   target: ['nsis']
   signtoolOptions:
-    certificateFile: build/codesign.pfx
-    certificatePassword: '${env.WIN_CSC_PASSWORD}'
-    # electron-builder's PKCS#12 reader cannot parse this legacy self-signed
-    # certificate reliably; keep the publisher identity explicit while the
-    # signing tool still receives the PFX and password below.
-    publisherName: Toddalia
-  # electron-builder's bundled legacy osslsigncode cannot read this PFX on the
-  # current macOS host. The build orchestrator signs the finished PE files
-  # with the locally installed osslsigncode instead.
-  signExecutable: false
+    signingHashAlgorithms: ['sha256']
+  signExts:
+    - .dll
+    - .node
+  signExecutable: true
+  forceCodeSigning: true
 nsis:
   artifactName: ${name}-${version}-${arch}-setup.${ext}
   shortcutName: ${productName}

@@ -12,6 +12,7 @@ test/
 !/tests/ocr-no-word.test.cjs
 !/tests/native/
 !/tests/main/
+!/tests/build/
 
 
 opendesign/

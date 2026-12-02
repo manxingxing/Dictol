@@ -1,31 +1,14 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs'
-import { delimiter, join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+import { getNativeBuildTarget } from './build-target.mjs'
+import { runNpm } from './run-npm.mjs'
 
-const WINDOWS_X64_TARGET = 'x86_64-pc-windows-msvc'
-
-const getTarget = () => {
-  const targetArgumentIndex = process.argv.indexOf('--target')
-  if (targetArgumentIndex !== -1) {
-    const target = process.argv[targetArgumentIndex + 1]
-    if (!target) throw new Error('Missing value after --target')
-    return target
-  }
-
-  return process.env.DICTOL_NATIVE_TARGET
-}
-
-const requestedTarget = getTarget()
-const supportedTargets = ['aarch64-apple-darwin', 'x86_64-apple-darwin', WINDOWS_X64_TARGET]
-if (
-  requestedTarget
-    ? !supportedTargets.includes(requestedTarget)
-    : !['darwin', 'win32'].includes(process.platform)
-) {
-  throw new Error(`Unsupported native build target: ${requestedTarget ?? process.platform}`)
-}
+const root = join(import.meta.dirname, '..')
+const { values } = parseArgs({ options: { target: { type: 'string' } } })
+const target = getNativeBuildTarget(values.target ?? process.env.DICTOL_NATIVE_TARGET)
 
 const verifyWindowsX64Binding = (directory) => {
   const binaryPath = join(
@@ -81,108 +64,17 @@ const verifyWindowsX64Binding = (directory) => {
   console.log(`Verified Windows x64 native binding exports (${size} bytes)`)
 }
 
-const prepareWindowsCrossCompileEnvironment = () => {
-  const sysroot = execFileSync('rustc', ['--print', 'sysroot'], { encoding: 'utf8' }).trim()
-  const host = execFileSync('rustc', ['-vV'], { encoding: 'utf8' })
-    .split('\n')
-    .find((line) => line.startsWith('host: '))
-    ?.slice('host: '.length)
+runNpm(['--prefix', join(root, 'native', 'mdict'), 'run', 'build', '--', '--target', target], {
+  cwd: root,
+  stdio: 'inherit'
+})
+if (target === 'x86_64-pc-windows-msvc') verifyWindowsX64Binding(join(root, 'native', 'mdict'))
 
-  if (!host) throw new Error('Unable to determine the Rust host target')
-
-  const llvmArPath = join(sysroot, 'lib', 'rustlib', host, 'bin', 'llvm-ar')
-  if (!existsSync(llvmArPath)) {
-    throw new Error(
-      'Missing Rust LLVM tools. Install them with: rustup component add llvm-tools-preview'
-    )
-  }
-  const toolDirectory = mkdtempSync(join(tmpdir(), 'dictol-llvm-tools-'))
-  symlinkSync(llvmArPath, join(toolDirectory, 'llvm-lib'))
-
-  return {
-    env: {
-      ...process.env,
-      PATH: `${toolDirectory}${delimiter}${process.env.PATH ?? ''}`
-    },
-    cleanup: () => rmSync(toolDirectory, { recursive: true, force: true })
-  }
-}
-
-const run = (directory) => {
-  const target = getTarget()
-  const args = ['--prefix', directory, 'run', 'build']
-  const shouldCrossCompileWindows =
-    Boolean(target?.endsWith('-pc-windows-msvc')) && process.platform !== 'win32'
-  if (target) {
-    args.push('--', '--target', target)
-    if (shouldCrossCompileWindows) args.push('--cross-compile')
-  }
-
-  const crossCompileEnvironment = shouldCrossCompileWindows
-    ? prepareWindowsCrossCompileEnvironment()
-    : undefined
-
-  try {
-    if (process.platform === 'win32') {
-      execFileSync('cmd.exe', ['/c', 'npm', ...args], {
-        stdio: 'inherit',
-        env: crossCompileEnvironment?.env
-      })
-    } else {
-      execFileSync('npm', args, {
-        stdio: 'inherit',
-        env: crossCompileEnvironment?.env
-      })
-    }
-  } finally {
-    crossCompileEnvironment?.cleanup()
-  }
-
-  if (directory.endsWith('mdict') && target === WINDOWS_X64_TARGET) {
-    verifyWindowsX64Binding(directory)
-  }
-}
-
-run('native/mdict')
-const target = getTarget()
-if (target?.endsWith('-apple-darwin') || target?.endsWith('-pc-windows-msvc')) {
-  const shouldCrossCompileWindows =
-    target.endsWith('-pc-windows-msvc') && process.platform !== 'win32'
-  const crossCompileEnvironment = shouldCrossCompileWindows
-    ? prepareWindowsCrossCompileEnvironment()
-    : undefined
-  try {
-    execFileSync(process.execPath, ['native/accessibility/build.mjs', '--target', target], {
-      stdio: 'inherit',
-      env: crossCompileEnvironment?.env
-    })
-  } finally {
-    crossCompileEnvironment?.cleanup()
-  }
-} else if (!target && ['darwin', 'win32'].includes(process.platform)) {
-  execFileSync(process.execPath, ['native/accessibility/build.mjs'], { stdio: 'inherit' })
-}
-
-const shouldBuildScreenCapture = target
-  ? (target.endsWith('-apple-darwin') && process.platform === 'darwin') ||
-    target.endsWith('-pc-windows-msvc')
-  : ['darwin', 'win32'].includes(process.platform)
-if (shouldBuildScreenCapture) {
-  execFileSync(
-    process.execPath,
-    ['native/ocr/build.mjs', ...(target ? ['--target', target] : [])],
-    {
-      stdio: 'inherit'
-    }
-  )
-}
-
-if (target ? target.endsWith('-apple-darwin') : process.platform === 'darwin') {
-  execFileSync(
-    process.execPath,
-    ['native/macos/build.mjs', ...(target ? ['--target', target] : [])],
-    {
-      stdio: 'inherit'
-    }
-  )
+const projects = ['accessibility', 'ocr']
+if (target.endsWith('-apple-darwin')) projects.push('macos')
+for (const project of projects) {
+  execFileSync(process.execPath, [join(root, 'native', project, 'build.mjs'), '--target', target], {
+    cwd: root,
+    stdio: 'inherit'
+  })
 }

@@ -97,10 +97,13 @@ npm install
 npm run dev        # 启动开发模式（使用已构建的 .node 文件）
 npm run typecheck       # TypeScript 类型检查（node + web）
 npm run lint            # ESLint
-npm run build           # 原生构建 + 类型检查 + electron-vite 构建
+npm run native:build    # 编译当前平台的项目原生模块
+npm run build           # 类型检查 + electron-vite 构建
 npm run build:mac       # 打包 macOS
 npm run build:win       # 打包 Windows
 ```
+
+完整构建、分步打包和签名说明见[构建文档](docs/building.md)。
 
 ## 未来开发计划
 

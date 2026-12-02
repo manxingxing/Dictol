@@ -22,8 +22,8 @@ The package entry selects `prebuilds/<platform>-<arch>/ocr.node`. Build
 the current platform with `npm run build` from this directory. macOS target
 architectures can be built on a Mac with `npm run build -- --target
 x86_64-apple-darwin` or `aarch64-apple-darwin`. Build the Windows addon with
-`npm run build -- --target x86_64-pc-windows-msvc`; on non-Windows hosts this
-uses `cargo-xwin` and the corresponding Windows SDK.
+`npm run build -- --target x86_64-pc-windows-msvc` on Windows with the MSVC
+toolchain and Windows SDK. Windows cross-compilation is not supported.
 The build copies each addon into `prebuilds/` and removes the temporary `.node`
 file generated inside the platform project.
 

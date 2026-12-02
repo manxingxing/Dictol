@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { getNativeBuildTarget } from '../../scripts/build-target.mjs'
 
 const packageDirectory = import.meta.dirname
 const root = join(packageDirectory, '..', '..')
@@ -18,16 +19,11 @@ const targets = {
   'aarch64-apple-darwin': { directory: 'darwin-arm64', suffix: 'darwin-arm64' },
   'x86_64-pc-windows-msvc': { directory: 'win32-x64', suffix: 'win32-x64-msvc' }
 }
-const hostTarget = {
-  'darwin-x64': 'x86_64-apple-darwin',
-  'darwin-arm64': 'aarch64-apple-darwin',
-  'win32-x64': 'x86_64-pc-windows-msvc'
-}[`${process.platform}-${process.arch}`]
-const rustTarget = explicitTarget ?? hostTarget
+const rustTarget = getNativeBuildTarget(explicitTarget)
 const output = targets[rustTarget]
 if (!output) throw new Error(`No mdict prebuild layout configured for Rust target: ${rustTarget}`)
 
-const napi = join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'napi.cmd' : 'napi')
+const napi = join(root, 'node_modules', '@napi-rs', 'cli', 'dist', 'cli.js')
 if (!existsSync(napi)) throw new Error(`Missing local NAPI-RS CLI: ${napi}`)
 const commandArgs = [
   'build',
@@ -44,15 +40,11 @@ const buildEnv = { ...process.env }
 if (rustTarget.endsWith('-apple-darwin')) {
   buildEnv.MACOSX_DEPLOYMENT_TARGET ??= '13.0'
 }
-if (process.platform === 'win32') {
-  execFileSync('cmd.exe', ['/c', napi, ...commandArgs], {
-    cwd: packageDirectory,
-    stdio: 'inherit',
-    env: buildEnv
-  })
-} else {
-  execFileSync(napi, commandArgs, { cwd: packageDirectory, stdio: 'inherit', env: buildEnv })
-}
+execFileSync(process.execPath, [napi, ...commandArgs], {
+  cwd: packageDirectory,
+  stdio: 'inherit',
+  env: buildEnv
+})
 
 const binaryName = `dictol-mdict-node.${output.suffix}.node`
 const source = join(packageDirectory, binaryName)

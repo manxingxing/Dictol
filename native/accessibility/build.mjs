@@ -3,11 +3,14 @@ import { copyFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
+import { getNativeBuildTarget } from '../../scripts/build-target.mjs'
+import { runNpm } from '../../scripts/run-npm.mjs'
 
 const packageRoot = dirname(fileURLToPath(import.meta.url))
 const requestedTarget = process.argv.indexOf('--target')
-const target = requestedTarget === -1 ? undefined : process.argv[requestedTarget + 1]
-if (requestedTarget !== -1 && !target) throw new Error('Missing target after --target')
+const requested = requestedTarget === -1 ? undefined : process.argv[requestedTarget + 1]
+if (requestedTarget !== -1 && !requested) throw new Error('Missing target after --target')
+const target = getNativeBuildTarget(requested)
 
 const buildMac = (arch) => {
   execFileSync(
@@ -22,10 +25,6 @@ const buildMac = (arch) => {
 }
 
 const buildWindows = (targetTriple) => {
-  if (targetTriple !== 'x86_64-pc-windows-msvc') {
-    throw new Error(`Unsupported Windows Accessibility target: ${targetTriple}`)
-  }
-  const crossCompile = process.platform !== 'win32'
   const npmArgs = [
     '--prefix',
     join(packageRoot, 'windows'),
@@ -35,12 +34,7 @@ const buildWindows = (targetTriple) => {
     '--target',
     targetTriple
   ]
-  if (crossCompile) npmArgs.push('--cross-compile')
-  if (crossCompile) {
-    execFileSync('npm', npmArgs, { stdio: 'inherit' })
-  } else {
-    execFileSync('cmd.exe', ['/c', 'npm', ...npmArgs], { stdio: 'inherit' })
-  }
+  runNpm(npmArgs, { stdio: 'inherit' })
 
   const libraryPath = join(packageRoot, 'windows', 'dictol-accessibility.win32-x64-msvc.node')
   const outputDirectory = join(packageRoot, 'prebuilds', 'win32-x64')
@@ -58,16 +52,8 @@ const buildWindows = (targetTriple) => {
   console.log(`Built Windows Accessibility addon: ${resolve(outputPath)}`)
 }
 
-if (target?.endsWith('-apple-darwin')) {
+if (target.endsWith('-apple-darwin')) {
   buildMac(target.startsWith('aarch64-') ? 'arm64' : 'x64')
-} else if (target?.endsWith('-pc-windows-msvc')) {
-  buildWindows(target)
-} else if (target) {
-  throw new Error(`Unsupported Accessibility target: ${target}`)
-} else if (process.platform === 'darwin') {
-  buildMac(process.arch)
-} else if (process.platform === 'win32') {
-  buildWindows('x86_64-pc-windows-msvc')
 } else {
-  throw new Error(`Accessibility native build is unsupported on ${process.platform}`)
+  buildWindows(target)
 }
