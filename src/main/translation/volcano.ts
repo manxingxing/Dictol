@@ -1,3 +1,4 @@
+import { net } from 'electron'
 import { createHash, createHmac } from 'node:crypto'
 import type { TranslationRequest } from '../../shared/translation'
 
@@ -33,8 +34,9 @@ export async function translateWithVolcano(
     'request'
   )
   const signature = hmac(signingKey, stringToSign).toString('hex')
-  const response = await fetch(`https://${HOST}/?${QUERY}`, {
+  const response = await net.fetch(`https://${HOST}/?${QUERY}`, {
     method: 'POST',
+    credentials: 'omit',
     headers: {
       'Content-Type': 'application/json',
       'X-Date': date,

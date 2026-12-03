@@ -1,3 +1,4 @@
+import { net } from 'electron'
 import { createDecipheriv, createHash } from 'node:crypto'
 import type { TranslationAdapter } from './providers'
 
@@ -33,7 +34,7 @@ type WebTranslation = {
 }
 
 async function getSessionCookie(signal: AbortSignal): Promise<string> {
-  const response = await fetch(HOME_PAGE, { headers: HEADERS, signal })
+  const response = await net.fetch(HOME_PAGE, { credentials: 'omit', headers: HEADERS, signal })
   if (!response.ok) throw new Error(`有道网页版建立翻译会话失败（${response.status}）。`)
   const cookie = response.headers
     .getSetCookie()
@@ -72,7 +73,7 @@ export const translateWithYoudaoWeb: TranslationAdapter = async ({ request, sign
     sign(keyTime, 'asdjnjfenknafdfsdfsd')
   ).toString()
   const [keyResponse, sessionCookie] = await Promise.all([
-    fetch(keyUrl, { headers: HEADERS, signal }),
+    net.fetch(keyUrl.href, { credentials: 'omit', headers: HEADERS, signal }),
     getSessionCookie(signal)
   ])
   if (!keyResponse.ok) throw new Error(`有道网页版获取翻译密钥失败（${keyResponse.status}）。`)
@@ -87,8 +88,9 @@ export const translateWithYoudaoWeb: TranslationAdapter = async ({ request, sign
   body.set('from', LANGUAGE_CODES[request.sourceLanguage])
   body.set('to', LANGUAGE_CODES[request.targetLanguage])
   body.set('dictResult', 'false')
-  const response = await fetch(ENDPOINT, {
+  const response = await net.fetch(ENDPOINT, {
     method: 'POST',
+    credentials: 'omit',
     headers: { ...HEADERS, Cookie: sessionCookie },
     body,
     signal
