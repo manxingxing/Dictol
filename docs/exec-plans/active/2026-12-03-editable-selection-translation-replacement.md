@@ -152,16 +152,24 @@
 ## 验证
 
 - `npm run build`（含 `typecheck:node`、`typecheck:web`、`electron-vite build`）：全部通过。
-- `npx eslint`（覆盖全部 25 个改动/新增的 JS/TS/TSX 文件）：0 error，0 warning。
-- `node --test tests/main/*.test.cjs`：共 121 项全部通过（含新增 `tests/main/translation-language.test.cjs` 与 `tests/main/replace-editable-selection.test.cjs`）。
+- `npx eslint`（覆盖全部改动/新增的 JS/TS/TSX 文件）：0 error，0 warning。
+- `node --test tests/main/*.test.cjs`：共 122 项全部通过（含新增 `tests/main/translation-language.test.cjs`、`tests/main/replace-editable-selection.test.cjs` 及连续触发串行捕获回归测试）。
 - macOS 原生构建与测试：
   - `node scripts/build-system-translation.mjs --arch arm64 && --arch x64 && stage`：通过，更新双架构 `dictol-system-translation` 并 stage 至 `resources/system-translation/`。
   - `node native/accessibility/build.mjs --target aarch64-apple-darwin` 与 `x86_64-apple-darwin`：通过，已验证 Node 加载全部 5 个导出。
-  - `clang` 编译运行 `tests/native/accessibility/macos/{ax-fallback,selection-context,editable-replacement}.m`：全部通过。
+  - `clang` 编译运行 `tests/native/accessibility/macos/editable-replacement.m`：通过（覆盖占位符过滤、严格写回验证防前缀/近邻误判、剪贴板缺失格式 fail-closed 备份）。
 - Windows 原生交叉编译与单元测试：
-  - `cargo check --manifest-path native/accessibility/windows/Cargo.toml --target x86_64-pc-windows-msvc --offline`：通过。
-  - `cargo test --manifest-path native/accessibility/windows/Cargo.toml --lib --offline`：3/3 通过。
-  - `cargo xwin build --manifest-path native/accessibility/windows/Cargo.toml --target x86_64-pc-windows-msvc --release --offline`：通过，已更新 `native/accessibility/prebuilds/win32-x64/accessibility.node` 并核对全部 5 个导出符号。
+  - `cargo check --manifest-path native/accessibility/windows/Cargo.toml --target x86_64-pc-windows-msvc --offline`：通过（0 warning）。
+  - `cargo test --manifest-path native/accessibility/windows/Cargo.toml --lib --offline`：6/6 通过（覆盖严格写回校验、剪贴板不可复制格式 fail-closed、UTF-16 范围替换与端点前缀摘要）。
+  - `cargo xwin build --manifest-path native/accessibility/windows/Cargo.toml --target x86_64-pc-windows-msvc --release --offline`：通过，已更新 `native/accessibility/prebuilds/win32-x64/accessibility.node`。
+- 本轮代码评审修复记录（2026-12-04）：
+  - Windows `OpenClipboard` 改为创建不可见 message-only `HWND` 作为自有剪贴板所有者，`EmptyClipboard()` 后写入失败立即在锁内恢复原剪贴板。
+  - 双平台剪贴板备份严格 fail-closed：macOS 任意声明格式 `dataForType:` 返回 `nil` 时清空前中止；Windows 任意非冗余不可复制格式（仅排除已有 `CF_DIB`/`CF_DIBV5` 时的 `CF_BITMAP`）立即中止。
+  - Windows 在持有剪贴板锁期间记录 `lease_seq`；双平台调整写前顺序为先校验焦点/控件/内容/选区，紧邻发送粘贴按键前再检查剪贴板租约。
+  - Windows UIA 路径通过 `DocumentRange` + `MoveEndpointByRange` 保存并核对选区端点偏移与前缀摘要，避免误写到另一处相同文本。
+  - 双平台去除宽松的 `contains` / 前缀子串短路验证，严格比对替换后的预期文档/上下文窗口，避免未写入时假阳性。
+  - `ReplaceEditableSelectionAction` 串行化原生捕获与释放调用，防止旧慢捕获覆盖新单槽位会话。
+  - macOS 修复 Electron/Chromium 只写 `AXManualAccessibility` 与容器焦点激活逻辑。
 - 未验证项（保留在 `active/` 等待实机验收后归档）：
   - macOS 真实桌面应用（Notes / Chrome / VS Code / Slack 等）的辅助功能授权下端到端选区捕获、无选区自动全选、粘贴替换、Undo、剪贴板恢复与 macOS 系统翻译实机 XPC 调用（沙箱终端无辅助功能权限与 `translationd` 访问权限）。
   - Windows 实机 UIA 选区读写、提权目标 UIPI 拦截、Office/浏览器多格式剪贴板备份恢复与 `SendInput` 替换验收。

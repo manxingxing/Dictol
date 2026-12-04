@@ -11,6 +11,7 @@
 #import "editable_replacement.h"
 
 static const NSUInteger DICTOL_REPLACEMENT_MAX_TEXT_LENGTH = 10000;
+static const NSUInteger DICTOL_MAX_PASTEBOARD_BACKUP_BYTES = 32 * 1024 * 1024;
 static const int64_t DICTOL_SYNTHETIC_EVENT_MARKER = 0x444943544F4CLL;
 static const CGKeyCode DICTOL_KEY_ANSI_A = 0x00;
 static const CGKeyCode DICTOL_KEY_ANSI_V = 0x09;
@@ -99,14 +100,14 @@ static BOOL dictol_verify_replacement_write(NSString *translated,
                                             NSString *beforeValue,
                                             NSRange beforeRange,
                                             BOOL wholeInput,
-                                            NSString *insertedText,
                                             NSString *currentValue,
-                                            NSString *currentDocument) {
+                                            NSString *currentDocument,
+                                            NSString *windowText,
+                                            NSString *expectedWindowText,
+                                            NSInteger beforeCharCount,
+                                            NSInteger currentCharCount) {
     NSString *expectedNormalized = dictol_normalize_verification_text(translated);
     if (expectedNormalized.length == 0) return NO;
-    if (insertedText && [dictol_normalize_verification_text(insertedText) isEqualToString:expectedNormalized]) {
-        return YES;
-    }
     if (wholeInput) {
         if (currentValue && [dictol_normalize_verification_text(currentValue) isEqualToString:expectedNormalized]) {
             return YES;
@@ -123,6 +124,14 @@ static BOOL dictol_verify_replacement_write(NSString *translated,
             return YES;
         }
         if (currentDocument && [dictol_normalize_verification_text(currentDocument) isEqualToString:expectedDocNorm]) {
+            return YES;
+        }
+    }
+    if (!currentValue && !currentDocument && windowText && expectedWindowText &&
+        beforeCharCount >= 0 && currentCharCount >= 0) {
+        NSInteger expectedCount = beforeCharCount - (NSInteger)beforeRange.length + (NSInteger)translated.length;
+        if (currentCharCount == expectedCount &&
+            [dictol_normalize_verification_text(windowText) isEqualToString:dictol_normalize_verification_text(expectedWindowText)]) {
             return YES;
         }
     }
@@ -159,19 +168,45 @@ static BOOL dictol_verify_replacement_write(NSString *translated,
 @end
 
 @implementation DictolPasteboardSnapshot
-+ (instancetype)captureFromPasteboard:(NSPasteboard *)pasteboard {
-    DictolPasteboardSnapshot *snapshot = [DictolPasteboardSnapshot new];
++ (instancetype)captureFromItems:(NSArray *)items
+                      typesBlock:(NSArray<NSPasteboardType> * (^)(id item))typesBlock
+                       dataBlock:(NSData * (^)(id item, NSPasteboardType type))dataBlock {
     NSMutableArray *captured = [NSMutableArray array];
-    for (NSPasteboardItem *item in pasteboard.pasteboardItems) {
-        NSMutableDictionary<NSPasteboardType, NSData *> *entry = [NSMutableDictionary dictionary];
-        for (NSPasteboardType type in item.types) {
-            NSData *data = [item dataForType:type];
-            if (data) entry[type] = data;
+    NSUInteger totalBytes = 0;
+    for (id item in items) {
+        NSArray<NSPasteboardType> *types = typesBlock(item);
+        if (types.count == 0) {
+            return nil;
         }
-        if (entry.count > 0) [captured addObject:entry];
+        NSMutableDictionary<NSPasteboardType, NSData *> *entry = [NSMutableDictionary dictionary];
+        for (NSPasteboardType type in types) {
+            NSData *data = dataBlock(item, type);
+            if (!data) {
+                // Fail closed before clearContents so unreadable/promised formats are never dropped.
+                return nil;
+            }
+            if (data.length > DICTOL_MAX_PASTEBOARD_BACKUP_BYTES - totalBytes) {
+                return nil;
+            }
+            totalBytes += data.length;
+            entry[type] = data;
+        }
+        [captured addObject:entry];
     }
+    DictolPasteboardSnapshot *snapshot = [DictolPasteboardSnapshot new];
     snapshot.items = captured;
     return snapshot;
+}
+
++ (instancetype)captureFromPasteboard:(NSPasteboard *)pasteboard {
+    NSArray<NSPasteboardItem *> *items = pasteboard.pasteboardItems ?: @[];
+    return [self captureFromItems:items
+                       typesBlock:^NSArray<NSPasteboardType> *(id item) {
+                           return ((NSPasteboardItem *)item).types;
+                       }
+                        dataBlock:^NSData *(id item, NSPasteboardType type) {
+                            return [(NSPasteboardItem *)item dataForType:type];
+                        }];
 }
 
 - (BOOL)restoreToPasteboard:(NSPasteboard *)pasteboard ifUnchangedSince:(NSInteger)expectedChangeCount {
@@ -341,21 +376,30 @@ static AXUIElementRef copy_focused_element_for_pid(pid_t pid, NSString **failure
     return NULL;
 }
 
+static BOOL is_allowed_editable_role(NSString *role) {
+    return [role isEqualToString:(__bridge NSString *)kAXTextAreaRole] ||
+           [role isEqualToString:(__bridge NSString *)kAXTextFieldRole] ||
+           [role isEqualToString:(__bridge NSString *)kAXComboBoxRole];
+}
+
 static BOOL try_enable_ax_mode(pid_t pid, CFStringRef attr) {
     AXUIElementRef app = AXUIElementCreateApplication(pid);
     if (!app) return NO;
     AXUIElementSetMessagingTimeout(app, 0.1f);
     CFTypeRef existing = copy_ax_attr(app, attr);
-    BOOL shouldEnable = NO;
+    BOOL alreadyEnabled = NO;
     if (existing && CFGetTypeID(existing) == CFBooleanGetTypeID()) {
-        shouldEnable = !CFBooleanGetValue((CFBooleanRef)existing);
+        alreadyEnabled = CFBooleanGetValue((CFBooleanRef)existing);
     }
     if (existing) CFRelease(existing);
-    if (shouldEnable) {
-        AXUIElementSetAttributeValue(app, attr, kCFBooleanTrue);
+    if (alreadyEnabled) {
+        CFRelease(app);
+        return NO;
     }
+    // Electron/Chromium often expose AXManualAccessibility as write-only (copy returns NULL).
+    AXError err = AXUIElementSetAttributeValue(app, attr, kCFBooleanTrue);
     CFRelease(app);
-    return shouldEnable;
+    return err == kAXErrorSuccess;
 }
 
 static DictolEditableSnapshot *read_range_snapshot(AXUIElementRef element, NSString **failure) {
@@ -626,17 +670,37 @@ static BOOL verify_write_output(DictolEditableSession *session, NSString *transl
             doc = ax_text_for_marker_range(session.element, (__bridge AXTextMarkerRangeRef)fieldRangeObj);
         }
         return dictol_verify_replacement_write(translated, session.snapshot.value, session.snapshot.range,
-                                               session.selectedWholeField, nil, nil, doc);
+                                               session.selectedWholeField, nil, doc, nil, nil, -1, -1);
     }
-    NSString *inserted = ax_string_for_range(session.element, NSMakeRange(session.snapshot.range.location, translated.length));
     NSString *currentValue = copy_ax_string(session.element, kAXValueAttribute);
     NSString *currentDoc = nil;
     NSNumber *countNum = copy_ax_number(session.element, kAXNumberOfCharactersAttribute);
+    NSInteger currentCharCount = countNum ? countNum.integerValue : -1;
     if (countNum && countNum.integerValue > 0 && (NSUInteger)countNum.integerValue <= DICTOL_REPLACEMENT_MAX_TEXT_LENGTH + 1024) {
         currentDoc = ax_string_for_range(session.element, NSMakeRange(0, (NSUInteger)countNum.integerValue));
     }
+    NSString *windowText = nil;
+    NSString *expectedWindow = nil;
+    if (!currentValue && !currentDoc && !session.selectedWholeField && session.snapshot.value &&
+        session.snapshot.range.location != NSNotFound &&
+        NSMaxRange(session.snapshot.range) <= session.snapshot.value.length &&
+        currentCharCount >= 0) {
+        NSUInteger ctxStart = session.snapshot.range.location > 64 ? session.snapshot.range.location - 64 : 0;
+        NSUInteger prefixLen = session.snapshot.range.location - ctxStart;
+        NSUInteger origAfterStart = NSMaxRange(session.snapshot.range);
+        NSUInteger suffixLen = MIN((NSUInteger)64, session.snapshot.value.length - origAfterStart);
+        NSString *prefix = [session.snapshot.value substringWithRange:NSMakeRange(ctxStart, prefixLen)];
+        NSString *suffix = [session.snapshot.value substringWithRange:NSMakeRange(origAfterStart, suffixLen)];
+        expectedWindow = [NSString stringWithFormat:@"%@%@%@", prefix, translated, suffix];
+        NSUInteger expectedWindowLen = prefixLen + translated.length + suffixLen;
+        if (ctxStart + expectedWindowLen <= (NSUInteger)currentCharCount) {
+            windowText = ax_string_for_range(session.element, NSMakeRange(ctxStart, expectedWindowLen));
+        }
+    }
     return dictol_verify_replacement_write(translated, session.snapshot.value, session.snapshot.range,
-                                           session.selectedWholeField, inserted, currentValue, currentDoc);
+                                           session.selectedWholeField, currentValue, currentDoc,
+                                           windowText, expectedWindow,
+                                           session.snapshot.nativeCharacterCount, currentCharCount);
 }
 
 #ifndef DICTOL_EDITABLE_REPLACEMENT_TESTING
@@ -659,17 +723,44 @@ int dictol_mac_capture_editable_selection(uint8_t **output, size_t *output_lengt
         BOOL enabledEnhanced = NO;
         NSString *focusFailure = nil;
         AXUIElementRef element = copy_focused_element_for_pid(pid, &focusFailure);
-        if (!element && [focusFailure isEqualToString:@"focus-unavailable"]) {
+        BOOL needsManualAxForContainer = NO;
+        if (element) {
+            NSString *initialRole = copy_ax_string(element, kAXRoleAttribute) ?: @"";
+            NSString *initialSubrole = copy_ax_string(element, kAXSubroleAttribute) ?: @"";
+            NSNumber *initialProtected = copy_ax_number(element, CFSTR("AXProtectedContent"));
+            if (!is_allowed_editable_role(initialRole) &&
+                ![initialSubrole isEqualToString:@"AXSecureTextField"] &&
+                !initialProtected.boolValue) {
+                needsManualAxForContainer = YES;
+            }
+        }
+        if ((!element && [focusFailure isEqualToString:@"focus-unavailable"]) || needsManualAxForContainer) {
             enabledManual = try_enable_ax_mode(pid, CFSTR("AXManualAccessibility"));
-            if (!enabledManual) {
+            if (!enabledManual && !element) {
                 enabledEnhanced = try_enable_ax_mode(pid, CFSTR("AXEnhancedUserInterface"));
             }
             if (enabledManual || enabledEnhanced) {
-                for (int i = 0; i < 20 && !element; i++) {
-                    usleep(100000);
-                    focusFailure = nil;
-                    element = copy_focused_element_for_pid(pid, &focusFailure);
-                    if ([focusFailure isEqualToString:@"focus-changed"]) break;
+                for (int i = 0; i < 15; i++) {
+                    usleep(60000);
+                    NSString *pollFailure = nil;
+                    AXUIElementRef candidate = copy_focused_element_for_pid(pid, &pollFailure);
+                    if ([pollFailure isEqualToString:@"focus-changed"]) {
+                        if (candidate) CFRelease(candidate);
+                        if (element) {
+                            CFRelease(element);
+                            element = NULL;
+                        }
+                        focusFailure = pollFailure;
+                        break;
+                    }
+                    if (candidate) {
+                        NSString *candRole = copy_ax_string(candidate, kAXRoleAttribute) ?: @"";
+                        if (element) CFRelease(element);
+                        element = candidate;
+                        if (is_allowed_editable_role(candRole)) {
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -681,9 +772,7 @@ int dictol_mac_capture_editable_selection(uint8_t **output, size_t *output_lengt
         NSString *role = copy_ax_string(element, kAXRoleAttribute) ?: @"";
         NSString *subrole = copy_ax_string(element, kAXSubroleAttribute) ?: @"";
         NSNumber *protectedContent = copy_ax_number(element, CFSTR("AXProtectedContent"));
-        BOOL allowedRole = [role isEqualToString:(__bridge NSString *)kAXTextAreaRole] ||
-                           [role isEqualToString:(__bridge NSString *)kAXTextFieldRole] ||
-                           [role isEqualToString:(__bridge NSString *)kAXComboBoxRole];
+        BOOL allowedRole = is_allowed_editable_role(role);
         if ([subrole isEqualToString:@"AXSecureTextField"] || protectedContent.boolValue || !allowedRole) {
             CFRelease(element);
             restore_temporary_ax_flags(pid, enabledManual, enabledEnhanced);
@@ -868,10 +957,15 @@ int dictol_mac_replace_editable_selection(const char *session_id,
 
         __block DictolPasteboardSnapshot *previousPasteboard = nil;
         __block NSInteger leaseChangeCount = 0;
+        __block BOOL backupFailed = NO;
         __block BOOL wrotePasteboard = NO;
         run_on_main(^{
             NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
             previousPasteboard = [DictolPasteboardSnapshot captureFromPasteboard:pasteboard];
+            if (!previousPasteboard) {
+                backupFailed = YES;
+                return;
+            }
             [pasteboard clearContents];
             NSInteger clearedCount = pasteboard.changeCount;
             if ([pasteboard setString:translated forType:NSPasteboardTypeString]) {
@@ -882,22 +976,16 @@ int dictol_mac_replace_editable_selection(const char *session_id,
             }
         });
 
+        if (backupFailed) {
+            cleanup_session(session);
+            return copy_json_buffer(@{ @"status": @"rejected", @"failure": @"clipboard-backup-failed" }, output, output_length);
+        }
         if (!wrotePasteboard) {
             cleanup_session(session);
             return copy_json_buffer(@{ @"status": @"rejected", @"failure": @"write-failed" }, output, output_length);
         }
 
-        // Final verification immediately before posting Cmd+V: verify clipboard lease + focus/control/content.
-        __block BOOL clipboardLeaseIntact = YES;
-        run_on_main(^{
-            clipboardLeaseIntact = ([NSPasteboard generalPasteboard].changeCount == leaseChangeCount);
-        });
-        if (!clipboardLeaseIntact) {
-            // User copied something new while we prepared; abort paste and keep user's new clipboard.
-            cleanup_session(session);
-            return copy_json_buffer(@{ @"status": @"rejected", @"failure": @"clipboard-changed" }, output, output_length);
-        }
-
+        // Verify target focus/control/content FIRST, then check clipboard lease immediately before Cmd+V.
         NSString *finalFailure = nil;
         if (!check_session_unchanged(session, &finalFailure)) {
             run_on_main(^{
@@ -906,6 +994,16 @@ int dictol_mac_replace_editable_selection(const char *session_id,
             });
             cleanup_session(session);
             return copy_json_buffer(@{ @"status": @"rejected", @"failure": finalFailure ?: @"content-changed" }, output, output_length);
+        }
+
+        __block BOOL clipboardLeaseIntact = YES;
+        run_on_main(^{
+            clipboardLeaseIntact = ([NSPasteboard generalPasteboard].changeCount == leaseChangeCount);
+        });
+        if (!clipboardLeaseIntact) {
+            // User copied something new while we verified target; abort paste and keep user's new clipboard.
+            cleanup_session(session);
+            return copy_json_buffer(@{ @"status": @"rejected", @"failure": @"clipboard-changed" }, output, output_length);
         }
 
         if (!post_command_key(session.pid, DICTOL_KEY_ANSI_V)) {

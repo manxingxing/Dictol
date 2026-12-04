@@ -27,6 +27,96 @@ pub struct EditableSelectionReplaceResult {
     pub failure: Option<String>,
 }
 
+const CF_TEXT_ID: u32 = 1;
+const CF_BITMAP_ID: u32 = 2;
+const CF_METAFILEPICT_ID: u32 = 3;
+const CF_OEMTEXT_ID: u32 = 7;
+const CF_DIB_ID: u32 = 8;
+const CF_PALETTE_ID: u32 = 9;
+const CF_UNICODETEXT_ID: u32 = 13;
+const CF_ENHMETAFILE_ID: u32 = 14;
+const CF_HDROP_ID: u32 = 15;
+const CF_LOCALE_ID: u32 = 16;
+const CF_DIBV5_ID: u32 = 17;
+const CF_OWNERDISPLAY_ID: u32 = 0x0080;
+const CF_DSPTEXT_ID: u32 = 0x0081;
+const CF_DSPBITMAP_ID: u32 = 0x0082;
+const CF_DSPMETAFILEPICT_ID: u32 = 0x0083;
+const CF_DSPENHMETAFILE_ID: u32 = 0x008E;
+const CF_PRIVATEFIRST_ID: u32 = 0x0200;
+const CF_PRIVATELAST_ID: u32 = 0x02FF;
+const CF_GDIOBJFIRST_ID: u32 = 0x0300;
+const CF_GDIOBJLAST_ID: u32 = 0x03FF;
+const CF_REGISTERED_MIN: u32 = 0xC000;
+const CF_REGISTERED_MAX: u32 = 0xFFFF;
+
+pub fn is_non_serializable_clipboard_format(fmt: u32) -> bool {
+    matches!(
+        fmt,
+        CF_BITMAP_ID
+            | CF_METAFILEPICT_ID
+            | CF_PALETTE_ID
+            | CF_ENHMETAFILE_ID
+            | CF_OWNERDISPLAY_ID
+            | CF_DSPTEXT_ID
+            | CF_DSPBITMAP_ID
+            | CF_DSPMETAFILEPICT_ID
+            | CF_DSPENHMETAFILE_ID
+    ) || (CF_PRIVATEFIRST_ID..=CF_PRIVATELAST_ID).contains(&fmt)
+        || (CF_GDIOBJFIRST_ID..=CF_GDIOBJLAST_ID).contains(&fmt)
+}
+
+pub fn is_copyable_hglobal_clipboard_format(fmt: u32) -> bool {
+    matches!(
+        fmt,
+        CF_TEXT_ID
+            | CF_OEMTEXT_ID
+            | CF_DIB_ID
+            | CF_UNICODETEXT_ID
+            | CF_HDROP_ID
+            | CF_LOCALE_ID
+            | CF_DIBV5_ID
+    ) || (CF_REGISTERED_MIN..=CF_REGISTERED_MAX).contains(&fmt)
+}
+
+/// Fail closed before EmptyClipboard() if any non-redundant clipboard format cannot be safely copied.
+pub fn select_copyable_clipboard_formats(formats: &[u32]) -> Result<Vec<u32>, &'static str> {
+    let has_dib = formats.iter().any(|&f| f == CF_DIB_ID || f == CF_DIBV5_ID);
+    let mut copyable = Vec::with_capacity(formats.len());
+    for &f in formats {
+        if f == CF_BITMAP_ID && has_dib {
+            // Windows synthesizes CF_BITMAP automatically from CF_DIB / CF_DIBV5.
+            continue;
+        }
+        if is_non_serializable_clipboard_format(f) || !is_copyable_hglobal_clipboard_format(f) {
+            return Err("clipboard-backup-failed");
+        }
+        copyable.push(f);
+    }
+    Ok(copyable)
+}
+
+pub fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+pub fn replace_utf16_range(source: &str, start: usize, end: usize, replacement: &str) -> Option<String> {
+    let units: Vec<u16> = source.encode_utf16().collect();
+    if start > end || end > units.len() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(units.len() - (end - start) + replacement.encode_utf16().count());
+    out.extend_from_slice(&units[..start]);
+    out.extend(replacement.encode_utf16());
+    out.extend_from_slice(&units[end..]);
+    Some(String::from_utf16_lossy(&out))
+}
+
 pub fn normalize_verification_text(text: &str) -> String {
     text.replace("\r\n", "\n")
         .replace('\r', "\n")
@@ -39,6 +129,7 @@ pub fn verify_write_match(
     before_context: &str,
     after_context: &str,
     whole_field: bool,
+    expected_full_value: Option<&str>,
     current_value: Option<&str>,
     current_window: Option<&str>,
 ) -> bool {
@@ -55,14 +146,12 @@ pub fn verify_write_match(
     let expected_window =
         normalize_verification_text(&format!("{before_context}{translated}{after_context}"));
     if let Some(window) = current_window {
-        let norm = normalize_verification_text(window);
-        if norm == expected_window || norm.contains(&expected) {
+        if normalize_verification_text(window) == expected_window {
             return true;
         }
     }
-    if let Some(value) = current_value {
-        let norm = normalize_verification_text(value);
-        if norm == expected_window || norm.contains(&expected) {
+    if let (Some(expected_full), Some(value)) = (expected_full_value, current_value) {
+        if normalize_verification_text(value) == normalize_verification_text(expected_full) {
             return true;
         }
     }
@@ -122,8 +211,9 @@ mod imp {
         VK_SHIFT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowThreadProcessId,
-        SendMessageW,
+        CreateWindowExW, DestroyWindow, GWL_STYLE, GetClassNameW, GetForegroundWindow,
+        GetWindowLongW, GetWindowThreadProcessId, HWND_MESSAGE, SendMessageW, WINDOW_EX_STYLE,
+        WINDOW_STYLE,
     };
 
     const EM_GETSEL: u32 = 0x00B0;
@@ -131,36 +221,20 @@ mod imp {
     const EM_REPLACESEL: u32 = 0x00C2;
 
     const MAX_TEXT_LENGTH: usize = 10_000;
+    const MAX_ENDPOINT_PREFIX_CHARS: usize = 200_000;
     const CONTEXT_WINDOW_CHARS: i32 = 256;
     const MAX_CLIPBOARD_BACKUP_BYTES: usize = 32 * 1024 * 1024;
     const ES_READONLY_FLAG: i32 = 0x0800;
 
-    // Standard clipboard format IDs.
-    const CF_TEXT_ID: u32 = 1;
-    const CF_BITMAP_ID: u32 = 2;
-    const CF_METAFILEPICT_ID: u32 = 3;
-    const CF_OEMTEXT_ID: u32 = 7;
-    const CF_DIB_ID: u32 = 8;
-    const CF_PALETTE_ID: u32 = 9;
-    const CF_UNICODETEXT_ID: u32 = 13;
-    const CF_ENHMETAFILE_ID: u32 = 14;
-    const CF_HDROP_ID: u32 = 15;
-    const CF_LOCALE_ID: u32 = 16;
-    const CF_DIBV5_ID: u32 = 17;
-    const CF_OWNERDISPLAY_ID: u32 = 0x0080;
-    const CF_DSPTEXT_ID: u32 = 0x0081;
-    const CF_DSPBITMAP_ID: u32 = 0x0082;
-    const CF_DSPMETAFILEPICT_ID: u32 = 0x0083;
-    const CF_DSPENHMETAFILE_ID: u32 = 0x008E;
-    const CF_PRIVATEFIRST_ID: u32 = 0x0200;
-    const CF_PRIVATELAST_ID: u32 = 0x02FF;
-    const CF_GDIOBJFIRST_ID: u32 = 0x0300;
-    const CF_GDIOBJLAST_ID: u32 = 0x03FF;
-    const CF_REGISTERED_MIN: u32 = 0xC000;
-    const CF_REGISTERED_MAX: u32 = 0xFFFF;
-
     static SESSION_COUNTER: AtomicU64 = AtomicU64::new(1);
     static ACTIVE_SESSION: Mutex<Option<EditableSession>> = Mutex::new(None);
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct SelectionEndpointSignature {
+        prefix_utf16_len: usize,
+        prefix_hash: u64,
+        selected_utf16_len: usize,
+    }
 
     #[derive(Clone)]
     struct EditableSession {
@@ -171,6 +245,9 @@ mod imp {
         selected_text: String,
         before_context: String,
         after_context: String,
+        before_context_units: i32,
+        after_context_units: i32,
+        uia_endpoint_sig: Option<SelectionEndpointSignature>,
         value_snapshot: Option<String>,
         selected_whole_field: bool,
         legacy_edit_hwnd: Option<isize>,
@@ -378,44 +455,89 @@ mod imp {
         window_class_name(hwnd).is_some_and(|name| name.eq_ignore_ascii_case("Edit"))
     }
 
-    fn read_context_around_range(range: &IUIAutomationTextRange) -> (String, String) {
-        let before = (|| -> windows::core::Result<String> {
+    fn read_context_around_range(range: &IUIAutomationTextRange) -> (String, String, i32, i32) {
+        let (before, before_units) = (|| -> windows::core::Result<(String, i32)> {
             let expanded = unsafe { range.Clone()? };
-            unsafe {
+            let moved = unsafe {
                 expanded.MoveEndpointByUnit(
                     TextPatternRangeEndpoint_Start,
                     TextUnit_Character,
                     -CONTEXT_WINDOW_CHARS,
-                )?;
+                )?
+            };
+            unsafe {
                 expanded.MoveEndpointByRange(
                     TextPatternRangeEndpoint_End,
                     range,
                     TextPatternRangeEndpoint_Start,
                 )?;
             }
-            Ok(unsafe { expanded.GetText(-1)? }.to_string())
+            Ok((unsafe { expanded.GetText(-1)? }.to_string(), moved.abs()))
         })()
         .unwrap_or_default();
 
-        let after = (|| -> windows::core::Result<String> {
+        let (after, after_units) = (|| -> windows::core::Result<(String, i32)> {
             let expanded = unsafe { range.Clone()? };
-            unsafe {
+            let moved = unsafe {
                 expanded.MoveEndpointByUnit(
                     TextPatternRangeEndpoint_End,
                     TextUnit_Character,
                     CONTEXT_WINDOW_CHARS,
-                )?;
+                )?
+            };
+            unsafe {
                 expanded.MoveEndpointByRange(
                     TextPatternRangeEndpoint_Start,
                     range,
                     TextPatternRangeEndpoint_End,
                 )?;
             }
-            Ok(unsafe { expanded.GetText(-1)? }.to_string())
+            Ok((unsafe { expanded.GetText(-1)? }.to_string(), moved.abs()))
         })()
         .unwrap_or_default();
 
-        (before, after)
+        (before, after, before_units, after_units)
+    }
+
+    fn read_selection_endpoint_signature(
+        text_pattern: &IUIAutomationTextPattern,
+        selection: &IUIAutomationTextRange,
+        selected_text: &str,
+    ) -> Option<SelectionEndpointSignature> {
+        let doc = unsafe { text_pattern.DocumentRange() }.ok()?;
+        let start_cmp = unsafe {
+            selection.CompareEndpoints(
+                TextPatternRangeEndpoint_Start,
+                &doc,
+                TextPatternRangeEndpoint_Start,
+            )
+        }
+        .ok()?;
+        if start_cmp < 0 {
+            return None;
+        }
+        let prefix = unsafe { doc.Clone() }.ok()?;
+        unsafe {
+            prefix
+                .MoveEndpointByRange(
+                    TextPatternRangeEndpoint_End,
+                    selection,
+                    TextPatternRangeEndpoint_Start,
+                )
+                .ok()?;
+        }
+        let prefix_str = unsafe { prefix.GetText((MAX_ENDPOINT_PREFIX_CHARS + 1) as i32) }
+            .ok()?
+            .to_string();
+        let prefix_utf16_len = prefix_str.encode_utf16().count();
+        if prefix_utf16_len > MAX_ENDPOINT_PREFIX_CHARS {
+            return None;
+        }
+        Some(SelectionEndpointSignature {
+            prefix_utf16_len,
+            prefix_hash: fnv1a_64(prefix_str.as_bytes()),
+            selected_utf16_len: selected_text.encode_utf16().count(),
+        })
     }
 
     fn find_text_pattern(
@@ -570,50 +692,85 @@ mod imp {
         true
     }
 
-    struct ClipboardGuard;
+    struct ClipboardOwnerWindow {
+        hwnd: HWND,
+    }
+
+    impl ClipboardOwnerWindow {
+        fn create() -> Result<Self, &'static str> {
+            let class_name: Vec<u16> = "STATIC\0".encode_utf16().collect();
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    PCWSTR(class_name.as_ptr()),
+                    None,
+                    WINDOW_STYLE(0),
+                    0,
+                    0,
+                    0,
+                    0,
+                    Some(HWND_MESSAGE),
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .map_err(|_| "clipboard-backup-failed")?;
+            if hwnd.0.is_null() {
+                return Err("clipboard-backup-failed");
+            }
+            Ok(Self { hwnd })
+        }
+    }
+
+    impl Drop for ClipboardOwnerWindow {
+        fn drop(&mut self) {
+            let _ = unsafe { DestroyWindow(self.hwnd) };
+        }
+    }
+
+    struct ClipboardGuard {
+        _owner: ClipboardOwnerWindow,
+    }
     impl Drop for ClipboardGuard {
         fn drop(&mut self) {
+            // Drop::drop runs before field drops, so CloseClipboard() always runs before DestroyWindow().
             let _ = unsafe { CloseClipboard() };
         }
     }
 
     fn open_clipboard_with_retry() -> Result<ClipboardGuard, &'static str> {
+        let owner = ClipboardOwnerWindow::create()?;
         for _ in 0..10 {
-            if unsafe { OpenClipboard(None) }.is_ok() {
-                return Ok(ClipboardGuard);
+            if unsafe { OpenClipboard(Some(owner.hwnd)) }.is_ok() {
+                return Ok(ClipboardGuard { _owner: owner });
             }
             thread::sleep(Duration::from_millis(10));
         }
         Err("clipboard-backup-failed")
     }
 
-    fn is_non_serializable_format(fmt: u32) -> bool {
-        matches!(
-            fmt,
-            CF_BITMAP_ID
-                | CF_METAFILEPICT_ID
-                | CF_PALETTE_ID
-                | CF_ENHMETAFILE_ID
-                | CF_OWNERDISPLAY_ID
-                | CF_DSPTEXT_ID
-                | CF_DSPBITMAP_ID
-                | CF_DSPMETAFILEPICT_ID
-                | CF_DSPENHMETAFILE_ID
-        ) || (CF_PRIVATEFIRST_ID..=CF_PRIVATELAST_ID).contains(&fmt)
-            || (CF_GDIOBJFIRST_ID..=CF_GDIOBJLAST_ID).contains(&fmt)
-    }
-
-    fn is_copyable_hglobal_format(fmt: u32) -> bool {
-        matches!(
-            fmt,
-            CF_TEXT_ID
-                | CF_OEMTEXT_ID
-                | CF_DIB_ID
-                | CF_UNICODETEXT_ID
-                | CF_HDROP_ID
-                | CF_LOCALE_ID
-                | CF_DIBV5_ID
-        ) || (CF_REGISTERED_MIN..=CF_REGISTERED_MAX).contains(&fmt)
+    fn write_backup_entries_while_open(entries: &[(u32, Vec<u8>)]) {
+        for (fmt, bytes) in entries {
+            if let Ok(hmem) = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) } {
+                let dest = unsafe { GlobalLock(hmem) };
+                if !dest.is_null() {
+                    unsafe {
+                        ptr::copy_nonoverlapping(
+                            bytes.as_ptr(),
+                            dest.cast::<u8>(),
+                            bytes.len(),
+                        );
+                        let _ = GlobalUnlock(hmem);
+                        if SetClipboardData(*fmt, Some(HANDLE(hmem.0))).is_err() {
+                            let _ = GlobalFree(Some(hmem));
+                        }
+                    }
+                } else {
+                    let _ = unsafe { GlobalFree(Some(hmem)) };
+                }
+            }
+        }
     }
 
     struct ClipboardBackup {
@@ -633,24 +790,11 @@ mod imp {
             formats.push(fmt);
         }
 
-        let has_dib = formats.iter().any(|&f| f == CF_DIB_ID || f == CF_DIBV5_ID);
-        let mut entries = Vec::new();
+        let copyable_formats = select_copyable_clipboard_formats(&formats)?;
+        let mut entries = Vec::with_capacity(copyable_formats.len());
         let mut total_bytes = 0usize;
-        let mut skipped_exclusive_handle = false;
 
-        for &f in &formats {
-            if is_non_serializable_format(f) {
-                if f == CF_BITMAP_ID && has_dib {
-                    continue;
-                }
-                skipped_exclusive_handle = true;
-                continue;
-            }
-            if !is_copyable_hglobal_format(f) {
-                skipped_exclusive_handle = true;
-                continue;
-            }
-
+        for f in copyable_formats {
             let handle = unsafe { GetClipboardData(f) }.map_err(|_| "clipboard-backup-failed")?;
             if handle.is_invalid() {
                 // Delayed rendering failed or returned NULL; abort before EmptyClipboard().
@@ -677,29 +821,34 @@ mod imp {
             entries.push((f, bytes));
         }
 
-        if skipped_exclusive_handle && entries.is_empty() {
-            return Err("clipboard-backup-failed");
-        }
-
         unsafe { EmptyClipboard() }.map_err(|_| "write-failed")?;
 
-        let mut utf16: Vec<u16> = translated.encode_utf16().collect();
-        utf16.push(0);
-        let byte_len = utf16.len() * 2;
-        let hmem =
-            unsafe { GlobalAlloc(GMEM_MOVEABLE, byte_len) }.map_err(|_| "write-failed")?;
-        let dest = unsafe { GlobalLock(hmem) };
-        if dest.is_null() {
-            let _ = unsafe { GlobalFree(Some(hmem)) };
-            return Err("write-failed");
-        }
-        unsafe {
-            ptr::copy_nonoverlapping(utf16.as_ptr().cast::<u8>(), dest.cast::<u8>(), byte_len);
-            let _ = GlobalUnlock(hmem);
-            if SetClipboardData(CF_UNICODETEXT_ID, Some(HANDLE(hmem.0))).is_err() {
-                let _ = GlobalFree(Some(hmem));
+        let write_unicode = (|| -> Result<(), &'static str> {
+            let mut utf16: Vec<u16> = translated.encode_utf16().collect();
+            utf16.push(0);
+            let byte_len = utf16.len() * 2;
+            let hmem =
+                unsafe { GlobalAlloc(GMEM_MOVEABLE, byte_len) }.map_err(|_| "write-failed")?;
+            let dest = unsafe { GlobalLock(hmem) };
+            if dest.is_null() {
+                let _ = unsafe { GlobalFree(Some(hmem)) };
                 return Err("write-failed");
             }
+            unsafe {
+                ptr::copy_nonoverlapping(utf16.as_ptr().cast::<u8>(), dest.cast::<u8>(), byte_len);
+                let _ = GlobalUnlock(hmem);
+                if SetClipboardData(CF_UNICODETEXT_ID, Some(HANDLE(hmem.0))).is_err() {
+                    let _ = GlobalFree(Some(hmem));
+                    return Err("write-failed");
+                }
+            }
+            Ok(())
+        })();
+
+        if let Err(code) = write_unicode {
+            // Restore original clipboard immediately while still holding the open clipboard lock.
+            write_backup_entries_while_open(&entries);
+            return Err(code);
         }
 
         // Prevent temporary translation text from entering Windows clipboard history (Win+V).
@@ -727,8 +876,9 @@ mod imp {
             }
         }
 
-        drop(_guard);
+        // Record sequence number while still owning the open clipboard lock to avoid any race.
         let lease_seq = unsafe { GetClipboardSequenceNumber() };
+        drop(_guard);
         Ok((ClipboardBackup { entries }, lease_seq))
     }
 
@@ -745,26 +895,7 @@ mod imp {
         if unsafe { EmptyClipboard() }.is_err() {
             return;
         }
-        for (fmt, bytes) in &backup.entries {
-            if let Ok(hmem) = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) } {
-                let dest = unsafe { GlobalLock(hmem) };
-                if !dest.is_null() {
-                    unsafe {
-                        ptr::copy_nonoverlapping(
-                            bytes.as_ptr(),
-                            dest.cast::<u8>(),
-                            bytes.len(),
-                        );
-                        let _ = GlobalUnlock(hmem);
-                        if SetClipboardData(*fmt, Some(HANDLE(hmem.0))).is_err() {
-                            let _ = GlobalFree(Some(hmem));
-                        }
-                    }
-                } else {
-                    let _ = unsafe { GlobalFree(Some(hmem)) };
-                }
-            }
-        }
+        write_backup_entries_while_open(&backup.entries);
     }
 
     fn verify_session_unchanged(
@@ -846,11 +977,39 @@ mod imp {
         if current_selected != session.selected_text {
             return Err("selection-changed");
         }
-        let (before, after) = read_context_around_range(&sel);
+        let Some(expected_sig) = &session.uia_endpoint_sig else {
+            return Err("selection-changed");
+        };
+        let Some(current_sig) =
+            read_selection_endpoint_signature(&text_pattern, &sel, &current_selected)
+        else {
+            return Err("selection-changed");
+        };
+        if &current_sig != expected_sig {
+            return Err("selection-changed");
+        }
+        let (before, after, _, _) = read_context_around_range(&sel);
         if before != session.before_context || after != session.after_context {
             return Err("content-changed");
         }
         Ok(focused)
+    }
+
+    fn compute_expected_full_value(session: &EditableSession, translated: &str) -> Option<String> {
+        let value = session.value_snapshot.as_deref()?;
+        if let Some((start, end)) = session.legacy_edit_range {
+            return replace_utf16_range(value, start, end, translated);
+        }
+        let sig = session.uia_endpoint_sig.as_ref()?;
+        let end = sig.prefix_utf16_len.checked_add(sig.selected_utf16_len)?;
+        let units: Vec<u16> = value.encode_utf16().collect();
+        if end > units.len() {
+            return None;
+        }
+        if String::from_utf16_lossy(&units[sig.prefix_utf16_len..end]) != session.selected_text {
+            return None;
+        }
+        replace_utf16_range(value, sig.prefix_utf16_len, end, translated)
     }
 
     fn verify_write_via_uia(
@@ -868,11 +1027,17 @@ mod imp {
         .and_then(|vp| unsafe { vp.CurrentValue() }.ok())
         .map(|b| b.to_string());
 
+        let expected_full_value = compute_expected_full_value(session, translated);
+
         let current_window = find_text_pattern(automation, &focused, session.pid).and_then(
             |(_, pattern)| {
                 if session.selected_whole_field {
                     let doc = unsafe { pattern.DocumentRange() }.ok()?;
-                    return Some(unsafe { doc.GetText((MAX_TEXT_LENGTH + 1024) as i32) }.ok()?.to_string());
+                    return Some(
+                        unsafe { doc.GetText((MAX_TEXT_LENGTH + 1024) as i32) }
+                            .ok()?
+                            .to_string(),
+                    );
                 }
                 let ranges = unsafe { pattern.GetSelection() }.ok()?;
                 if unsafe { ranges.Length() }.ok()? != 1 {
@@ -880,19 +1045,25 @@ mod imp {
                 }
                 let range = unsafe { ranges.GetElement(0) }.ok()?;
                 let expanded = unsafe { range.Clone() }.ok()?;
-                let span = (translated.chars().count() as i32) + CONTEXT_WINDOW_CHARS;
+                let translated_units = translated
+                    .replace("\r\n", "\n")
+                    .chars()
+                    .count()
+                    .min(i32::MAX as usize) as i32;
+                let before_units = session.before_context_units.max(0);
+                let after_units = session.after_context_units.max(0);
                 let _ = unsafe {
                     expanded.MoveEndpointByUnit(
                         TextPatternRangeEndpoint_Start,
                         TextUnit_Character,
-                        -span,
+                        -(translated_units.saturating_add(before_units)),
                     )
                 };
                 let _ = unsafe {
                     expanded.MoveEndpointByUnit(
                         TextPatternRangeEndpoint_End,
                         TextUnit_Character,
-                        CONTEXT_WINDOW_CHARS,
+                        after_units,
                     )
                 };
                 Some(unsafe { expanded.GetText(-1) }.ok()?.to_string())
@@ -904,6 +1075,7 @@ mod imp {
             &session.before_context,
             &session.after_context,
             session.selected_whole_field,
+            expected_full_value.as_deref(),
             current_value.as_deref(),
             current_window.as_deref(),
         )
@@ -1092,7 +1264,13 @@ mod imp {
                 return fail("too-long");
             }
 
-            let (before_context, after_context) = read_context_around_range(&selection_range);
+            let Some(uia_endpoint_sig) =
+                read_selection_endpoint_signature(&text_pattern, &selection_range, &selected_text)
+            else {
+                return fail("unreadable");
+            };
+            let (before_context, after_context, before_context_units, after_context_units) =
+                read_context_around_range(&selection_range);
             let anchor = first_bounding_rect(&selection_range).or_else(|| element_anchor(&focused));
             let session_id = next_session_id();
             let session = EditableSession {
@@ -1103,6 +1281,9 @@ mod imp {
                 selected_text: selected_text.clone(),
                 before_context,
                 after_context,
+                before_context_units,
+                after_context_units,
+                uia_endpoint_sig: Some(uia_endpoint_sig),
                 value_snapshot,
                 selected_whole_field,
                 legacy_edit_hwnd: None,
@@ -1195,6 +1376,9 @@ mod imp {
                         selected_text: selected_text.clone(),
                         before_context,
                         after_context,
+                        before_context_units: 0,
+                        after_context_units: 0,
+                        uia_endpoint_sig: None,
                         value_snapshot: Some(full_value),
                         selected_whole_field,
                         legacy_edit_hwnd: Some(edit_hwnd.0 as isize),
@@ -1298,14 +1482,14 @@ mod imp {
             Err(code) => return reject(code),
         };
 
-        // Step 3: Atomic final verification immediately before SendInput.
-        if unsafe { GetClipboardSequenceNumber() } != lease_seq {
-            // User copied new data after we wrote; abort paste and preserve user's new clipboard.
-            return reject("clipboard-changed");
-        }
+        // Step 3: Verify focus/control/content/selection FIRST, then check clipboard lease immediately before SendInput.
         if let Err(code) = verify_session_unchanged(&automation, &session) {
             restore_clipboard_if_unchanged(&backup, lease_seq);
             return reject(code);
+        }
+        if unsafe { GetClipboardSequenceNumber() } != lease_seq {
+            // User copied new data after we wrote; abort paste and preserve user's new clipboard.
+            return reject("clipboard-changed");
         }
 
         // Step 4: Send Ctrl+V immediately after final verification.
@@ -1388,6 +1572,7 @@ mod tests {
             "",
             "",
             true,
+            None,
             Some("你好\r\n世界 "),
             None
         ));
@@ -1396,28 +1581,90 @@ mod tests {
             "",
             "",
             true,
+            None,
             Some("hello"),
             Some("hello")
         ));
     }
 
     #[test]
-    fn verifies_partial_replacement_window() {
+    fn verifies_partial_replacement_window_strictly() {
         assert!(verify_write_match(
             "世界",
             "Hello ",
             "!",
             false,
             None,
+            None,
             Some("Hello 世界!")
         ));
+        // Regression: nearby text already containing translation must NOT pass as confirmed.
         assert!(!verify_write_match(
-            "世界",
-            "Hello ",
-            "!",
+            "你好",
+            "",
+            " 你好",
             false,
-            Some("Hello world!"),
-            Some("Hello world!")
+            Some("你好 你好"),
+            Some("Hello 你好"),
+            Some("Hello 你好")
         ));
+        assert!(verify_write_match(
+            "你好",
+            "",
+            " 你好",
+            false,
+            Some("你好 你好"),
+            Some("你好 你好"),
+            Some("你好 你好")
+        ));
+        // Regression: translation being a prefix of original selection must NOT pass as confirmed.
+        assert!(!verify_write_match(
+            "Test",
+            "",
+            "",
+            false,
+            Some("Test"),
+            Some("Testing"),
+            Some("Testing")
+        ));
+    }
+
+    #[test]
+    fn rejects_clipboard_with_uncopyable_format_even_when_other_formats_exist() {
+        // CF_UNICODETEXT + CF_ENHMETAFILE must fail closed before EmptyClipboard().
+        assert_eq!(
+            select_copyable_clipboard_formats(&[CF_UNICODETEXT_ID, CF_ENHMETAFILE_ID]),
+            Err("clipboard-backup-failed")
+        );
+        // CF_UNICODETEXT + private format must fail closed.
+        assert_eq!(
+            select_copyable_clipboard_formats(&[CF_UNICODETEXT_ID, CF_PRIVATEFIRST_ID]),
+            Err("clipboard-backup-failed")
+        );
+        // CF_BITMAP is redundant when CF_DIB is present, so it may be skipped safely.
+        assert_eq!(
+            select_copyable_clipboard_formats(&[CF_DIB_ID, CF_BITMAP_ID, CF_UNICODETEXT_ID]),
+            Ok(vec![CF_DIB_ID, CF_UNICODETEXT_ID])
+        );
+        // Standalone CF_BITMAP without DIB/DIBV5 must fail closed.
+        assert_eq!(
+            select_copyable_clipboard_formats(&[CF_BITMAP_ID, CF_UNICODETEXT_ID]),
+            Err("clipboard-backup-failed")
+        );
+    }
+
+    #[test]
+    fn replaces_utf16_range_accurately() {
+        assert_eq!(
+            replace_utf16_range("Hello 你好", 0, 5, "你好").as_deref(),
+            Some("你好 你好")
+        );
+        assert_eq!(replace_utf16_range("abc", 4, 5, "x"), None);
+    }
+
+    #[test]
+    fn hashes_endpoint_prefix_deterministically() {
+        assert_eq!(fnv1a_64(b"prefix-a"), fnv1a_64(b"prefix-a"));
+        assert_ne!(fnv1a_64(b"prefix-a"), fnv1a_64(b"prefix-b"));
     }
 }

@@ -77,6 +77,7 @@ export class ReplaceEditableSelectionAction {
   private writing = false
   private abortController: AbortController | undefined
   private activeSessionId: string | undefined
+  private nativeOperation: Promise<void> | undefined
 
   constructor(
     private readonly runtime: Pick<AppRuntime, 'appConfig' | 'translationService'>,
@@ -96,29 +97,50 @@ export class ReplaceEditableSelectionAction {
     this.abortController = controller
     const fallbackAnchor = this.getCursorPoint()
 
+    // Serialize native capture/release so an older slow capture can never clobber a newer session.
+    while (this.nativeOperation) {
+      await this.nativeOperation
+      if (this.writing || currentRun !== this.runId || controller.signal.aborted) return
+    }
+
+    let finishNativeOp!: () => void
+    const opPromise = new Promise<void>((resolve) => {
+      finishNativeOp = resolve
+    })
+    this.nativeOperation = opPromise
+
     let captureResult
+    let captureThrew = false
     try {
       captureResult = await this.platform.captureEditableSelection()
     } catch {
-      if (currentRun !== this.runId) return
+      captureThrew = true
+    }
+
+    if (captureThrew) {
+      this.endNativeOperation(opPromise, finishNativeOp)
+      if (currentRun !== this.runId || controller.signal.aborted) return
       this.clearRun(currentRun)
       this.status.showMessage(fallbackAnchor, '无法读取当前文本框内容', ERROR_DISPLAY_MS)
       return
     }
 
     if (currentRun !== this.runId || controller.signal.aborted) {
-      if (captureResult.result?.sessionId) {
-        void this.platform.releaseEditableSelection(captureResult.result.sessionId).catch(() => {})
+      if (captureResult?.result?.sessionId) {
+        await this.platform.releaseEditableSelection(captureResult.result.sessionId).catch(() => {})
       }
+      this.endNativeOperation(opPromise, finishNativeOp)
       return
     }
 
-    const capture = captureResult.result
+    this.endNativeOperation(opPromise, finishNativeOp)
+
+    const capture = captureResult?.result
     if (!capture) {
       this.clearRun(currentRun)
       this.status.showMessage(
         fallbackAnchor,
-        formatEditableReplacementFailure(captureResult.failure),
+        formatEditableReplacementFailure(captureResult?.failure),
         ERROR_DISPLAY_MS
       )
       return
@@ -215,9 +237,26 @@ export class ReplaceEditableSelectionAction {
     const sessionId = this.activeSessionId
     this.activeSessionId = undefined
     if (sessionId) {
-      void this.platform.releaseEditableSelection(sessionId).catch(() => {})
+      const prev = this.nativeOperation
+      let done!: () => void
+      const opPromise = new Promise<void>((resolve) => {
+        done = resolve
+      })
+      this.nativeOperation = opPromise
+      void (async () => {
+        if (prev) await prev
+        await this.platform.releaseEditableSelection(sessionId).catch(() => {})
+        this.endNativeOperation(opPromise, done)
+      })()
     }
     this.status.close()
+  }
+
+  private endNativeOperation(opPromise: Promise<void>, finish: () => void): void {
+    if (this.nativeOperation === opPromise) {
+      this.nativeOperation = undefined
+    }
+    finish()
   }
 
   private clearRun(runId: number): void {

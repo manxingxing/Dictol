@@ -19,5 +19,6 @@
 
 ## 验证与剩余事项
 
-- 已通过：`npm run build`（含 `typecheck:node` / `typecheck:web` / `electron-vite build`）、改动文件 ESLint（0 error / 0 warning）、`node --test tests/main/*.test.cjs`（121/121 通过）、macOS 原生测试（`ax-fallback.m`、`selection-context.m`、`editable-replacement.m`）与 `arm64`/`x64` 构建、Windows Rust `cargo check`/`cargo test`（3/3）及 `cargo xwin build --release` 交叉编译并核对 5 个导出符号、macOS `dictol-system-translation` 双架构构建与 stage。
+- 已通过：`npm run build`（含 `typecheck:node` / `typecheck:web` / `electron-vite build`）、改动文件 ESLint（0 error / 0 warning）、`node --test tests/main/*.test.cjs`（122/122 通过）、macOS 原生测试（`editable-replacement.m` 覆盖严格写回校验与剪贴板 fail-closed 备份）与 `arm64`/`x64` 构建、Windows Rust `cargo check`/`cargo test`（6/6）及 `cargo xwin build --release` 交叉编译、macOS `dictol-system-translation` 双架构构建与 stage。
+- 2026-12-04 Review 修订：修复 Windows `OpenClipboard` 自有 message-only `HWND` 与清空失败回滚、双平台剪贴板不完整备份 fail-closed、粘贴前租约校验顺序与 Windows 持锁记录序列号、Windows UIA 选区端点位置校验、双平台写回验证去假阳性、`ReplaceEditableSelectionAction` 原生捕获串行化，以及 macOS Electron `AXManualAccessibility` 只写属性激活。
 - 待实机验收：macOS 真实外部应用（含辅助功能授权、Apple Translation XPC 与多编辑器验证）和 Windows 实机（UIA 选区、UIPI 提权拦截、Office/浏览器多格式剪贴板恢复与 `SendInput` 粘贴）端到端测试；完成后归档执行计划。

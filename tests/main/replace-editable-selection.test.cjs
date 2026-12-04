@@ -536,3 +536,98 @@ test('TranslationController: replace shortcut defaults to empty, saves, clears, 
     fs.rmSync(tempDir, { recursive: true, force: true })
   }
 })
+
+test('ReplaceEditableSelectionAction: serializes captures so an earlier slow capture cannot clobber a newer single-slot native session', async () => {
+  const { ReplaceEditableSelectionAction } = loadBundle(
+    (await actionBundle).outputFiles[0].text,
+    path.join(root, 'src/main/action/replace-editable-selection.ts'),
+    {
+      electron: { screen: { getCursorScreenPoint: () => ({ x: 1, y: 2 }) } },
+      '@dictol/accessibility-native': {},
+      '../output-path': { resolveRendererUrl: (u) => u }
+    }
+  )
+  const status = createFakeStatusWindow()
+
+  // Simulate single-slot native session semantics
+  let nativeSlot = null
+  let inFlightCaptures = 0
+  let maxConcurrentCaptures = 0
+  let captureCount = 0
+  let releaseFirstCapture
+  const firstCaptureStarted = new Promise((resolve) => {
+    releaseFirstCapture = resolve
+  })
+  let finishFirstCapture
+  const released = []
+  const replaced = []
+
+  const platform = {
+    captureEditableSelection: async () => {
+      captureCount++
+      inFlightCaptures++
+      maxConcurrentCaptures = Math.max(maxConcurrentCaptures, inFlightCaptures)
+      const id = `s-${captureCount}`
+      if (captureCount === 1) {
+        releaseFirstCapture()
+        await new Promise((resolve) => {
+          finishFirstCapture = resolve
+        })
+      }
+      nativeSlot = id
+      inFlightCaptures--
+      return { result: { sessionId: id, text: `hello ${captureCount}`, selectedWholeField: false } }
+    },
+    replaceEditableSelection: async (sessionId, text) => {
+      if (nativeSlot !== sessionId) {
+        return { status: 'rejected', failure: 'session-invalid' }
+      }
+      nativeSlot = null
+      replaced.push({ sessionId, text })
+      return { status: 'confirmed' }
+    },
+    releaseEditableSelection: async (sessionId) => {
+      released.push(sessionId)
+      if (nativeSlot === sessionId) nativeSlot = null
+    }
+  }
+
+  const runtime = {
+    appConfig: {
+      load: () => ({ translation: { targetLanguage: 'zh', secondaryTargetLanguage: 'en' } })
+    },
+    translationService: {
+      translateWithFallback: async ({ text }) => ({ text: `译:${text}`, providerId: 'p1' })
+    }
+  }
+
+  const action = new ReplaceEditableSelectionAction(runtime, {
+    platform,
+    statusWindow: status,
+    getCursorPoint: () => ({ x: 1, y: 2 })
+  })
+
+  const first = action.trigger()
+  await firstCaptureStarted
+
+  // Second and third triggers arrive while first capture is still running
+  const second = action.trigger()
+  const third = action.trigger()
+
+  // Only the first capture should be running right now
+  assert.equal(captureCount, 1)
+  assert.equal(maxConcurrentCaptures, 1)
+
+  finishFirstCapture()
+  await Promise.all([first, second, third])
+
+  assert.equal(maxConcurrentCaptures, 1)
+  // Second trigger was superseded before running capture; only first (released) and third (active) ran
+  assert.equal(captureCount, 2)
+  assert.deepEqual(released, ['s-1'])
+  assert.deepEqual(replaced, [{ sessionId: 's-2', text: '译:hello 2' }])
+  assert.equal(
+    status.events.some((e) => e.type === 'message'),
+    false
+  )
+})
