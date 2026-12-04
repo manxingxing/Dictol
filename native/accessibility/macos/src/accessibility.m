@@ -982,7 +982,97 @@ static NSDictionary *selection_context(AXUIElementRef element, BOOL *blocked) {
     return selection_context_for_markers(element);
 }
 
-int dictol_read_mac_accessible_selection(uint8_t **output, size_t *output_length) {
+// Some read-only text providers expose selected text but no selection range.
+// Resolve it only in the hit text node, using range geometry to disambiguate repeats.
+static NSDictionary *selection_context_in_text_node(AXUIElementRef element, NSString *selected,
+                                                     CGPoint point) {
+    NSString *role = string_attribute(element, kAXRoleAttribute);
+    if (!is_text_role(role) ||
+        [string_attribute(element, kAXSubroleAttribute) isEqualToString:@"AXSecureTextField"]) return nil;
+    NSString *full_text = string_attribute(element, kAXValueAttribute);
+    if (!selected.length || selected.length > selection_max_length ||
+        !full_text.length) return nil;
+    NSUInteger window_start = 0;
+    NSUInteger point_offset = 0;
+    BOOL cropped = full_text.length > max_inline_context_length;
+    NSString *node_text = full_text;
+    if (cropped) {
+        AXError position_error = kAXErrorSuccess;
+        NSString *failure = nil;
+        DictolTextMatch *match = word_at_point(element, full_text, point, &position_error, &failure);
+        if (!match) return nil;
+        window_start = match.offset > selection_context_side_limit
+            ? match.offset - selection_context_side_limit : 0;
+        point_offset = match.offset - window_start;
+        node_text = [full_text substringWithRange:NSMakeRange(window_start,
+            MIN(full_text.length - window_start, max_inline_context_length))];
+    }
+    NSString *text = node_text;
+    NSUInteger node_offset = 0;
+    BOOL is_static = [role isEqualToString:@"AXStaticText"];
+    if (is_static && !cropped) expand_inline_context(element, &text, &node_offset, node_text.length);
+    NSString *search_text = is_static ? normalize_static_text(text) : text;
+    NSString *search_selection = is_static ? normalize_static_text(selected) : selected;
+    NSRange found = NSMakeRange(NSNotFound, 0);
+    NSUInteger start = 0;
+    int examined = 0;
+    while (start < text.length) {
+        NSRange range = [search_text rangeOfString:search_selection options:NSLiteralSearch
+                                     range:NSMakeRange(start, text.length - start)];
+        if (range.location == NSNotFound) break;
+        start = range.location + 1;
+        if (cropped && (point_offset < range.location || point_offset >= NSMaxRange(range))) continue;
+        NSRange local = NSIntersectionRange(range, NSMakeRange(node_offset, node_text.length));
+        if (!local.length) continue;
+        // Bound remote geometry calls as well as the amount of text read.
+        if (++examined > 32) return nil;
+        NSRange original = NSMakeRange(local.location - node_offset + window_start, local.length);
+        CGRect bounds = CGRectZero;
+        if (bounds_for_range(element, CFRangeMake(original.location, original.length), &bounds, NULL) &&
+            word_bounds_at_point(element, full_text, original, point, &bounds)) {
+            if (found.location != NSNotFound) return nil;
+            found = range;
+        }
+    }
+    if (found.location == NSNotFound) return nil;
+    if (is_static) text = [search_text stringByReplacingCharactersInRange:found withString:selected];
+    return selection_result(text, found.location, selected.length);
+}
+
+static NSDictionary *selection_context_at_point(AXUIElementRef system, pid_t pid,
+                                               NSString *selected, CGPoint point) {
+    if (!selected.length || selected.length > selection_max_length ||
+        point_is_inside_own_window(point.x, point.y)) return nil;
+    AXUIElementRef hit = NULL;
+    AXUIElementCopyElementAtPosition(system, point.x, point.y, &hit);
+    if (!hit) return nil;
+    pid_t hit_pid = 0;
+    AXUIElementGetPid(hit, &hit_pid);
+    NSDictionary *context = nil;
+    if (hit_pid == pid) {
+        AXUIElementSetMessagingTimeout(hit, 0.3f);
+        context = selection_context_in_text_node(hit, selected, point);
+        if (!context && !is_text_role(string_attribute(hit, kAXRoleAttribute))) {
+            CFMutableSetRef visited = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks);
+            CFMutableSetRef nodes = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks);
+            NSString *reason = nil;
+            DictolTextMatch *match = text_in_descendants(hit, point, visited, nodes, &reason);
+            if (match) {
+                pid_t match_pid = 0;
+                AXUIElementGetPid((__bridge AXUIElementRef)match.element, &match_pid);
+                if (match_pid == pid) context = selection_context_in_text_node(
+                    (__bridge AXUIElementRef)match.element, selected, point);
+            }
+            CFRelease(nodes);
+            CFRelease(visited);
+        }
+    }
+    CFRelease(hit);
+    return context;
+}
+
+int dictol_read_mac_accessible_selection(const double *points, size_t point_count,
+                                         uint8_t **output, size_t *output_length) {
     @autoreleasepool {
         if (!output || !output_length) return 0;
         *output = NULL;
@@ -1003,6 +1093,13 @@ int dictol_read_mac_accessible_selection(uint8_t **output, size_t *output_length
                     BOOL blocked = NO;
                     NSDictionary *context = selection_context(element, &blocked);
                     if (blocked) break;
+                    if (!context && point_count) {
+                        NSString *selected = string_attribute(element, kAXSelectedTextAttribute);
+                        for (size_t index = 0; !context && index < point_count; index++) {
+                            context = selection_context_at_point(system, pid, selected,
+                                CGPointMake(points[index * 2], points[index * 2 + 1]));
+                        }
+                    }
                     if (context && program.length) {
                         result = [context mutableCopy];
                         result[@"programName"] = program;

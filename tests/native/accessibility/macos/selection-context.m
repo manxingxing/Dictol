@@ -19,6 +19,9 @@ static AXUIElementRef sibling_node;
 static AXUIElementRef selected_node;
 static CFRange node_range;
 static BOOL marker_node_supported;
+static BOOL geometry_supported;
+static BOOL multiline_geometry;
+static BOOL position_supported;
 
 static AXTextMarkerRef text_marker(CFIndex offset) {
     return AXTextMarkerCreate(NULL, (const UInt8 *)&offset, sizeof(offset));
@@ -91,6 +94,28 @@ static AXError selection_attribute(AXUIElementRef element, CFStringRef attribute
 static AXError selection_parameter(AXUIElementRef element, CFStringRef attribute,
                                     CFTypeRef parameter, CFTypeRef *value) {
     *value = NULL;
+    if (position_supported && CFEqual(attribute, kAXRangeForPositionParameterizedAttribute)) {
+        CGPoint point;
+        AXValueGetValue((AXValueRef)parameter, kAXValueCGPointType, &point);
+        CFRange range = CFRangeMake((CFIndex)(point.x / 10), 1);
+        *value = AXValueCreate(kAXValueCFRangeType, &range);
+        return kAXErrorSuccess;
+    }
+    if (geometry_supported && CFEqual(attribute, kAXBoundsForRangeParameterizedAttribute)) {
+        CFRange range;
+        AXValueGetValue((AXValueRef)parameter, kAXValueCFRangeType, &range);
+        CGRect bounds = CGRectMake(range.location * 10, 0, range.length * 10, 20);
+        if (multiline_geometry) {
+            NSUInteger newline = [sample rangeOfString:@"\n"].location;
+            if (range.location > newline) {
+                bounds.origin = CGPointMake((range.location - newline - 1) * 10, 40);
+            } else if (range.location + range.length > newline + 1) {
+                bounds = CGRectMake(0, 0, sample.length * 10, 60);
+            }
+        }
+        *value = AXValueCreate(kAXValueCGRectType, &bounds);
+        return kAXErrorSuccess;
+    }
     if (marker_selection) {
         if (CFEqual(attribute, kAXPreviousTextMarkerForTextMarkerParameterizedAttribute)) {
             CFIndex offset = marker_offset((AXTextMarkerRef)parameter);
@@ -273,6 +298,81 @@ int main(void) { @autoreleasepool {
     marker_selection = NO;
     NSCAssert(selection_context(element, &blocked) == nil,
               @"a document's numeric range alone cannot identify its context boundaries");
+    // Read-only providers can expose selected text without either range interface.
+    AXUIElementRef saved_block = block_node;
+    block_node = NULL;
+    element_role = kAXStaticTextRole;
+    geometry_supported = YES;
+    sample = @"😀 world is here. Another world is there.";
+    NSRange repeated = [sample rangeOfString:@"world" options:NSBackwardsSearch];
+    CGPoint point = CGPointMake(repeated.location * 10 + 20, 10);
+    result = selection_context_in_text_node(element, @"world", point);
+    NSCAssert([result[@"start"] unsignedIntegerValue] == repeated.location &&
+              [result[@"end"] unsignedIntegerValue] == NSMaxRange(repeated) &&
+              [result[@"text"] isEqualToString:sample],
+              @"range-less selection uses geometry to select the correct repeated word");
+    NSCAssert(selection_context_in_text_node(element, @"other", point) == nil,
+              @"selected text must match the hit node");
+    NSCAssert(selection_context_in_text_node(element, @"world", CGPointMake(1000, 10)) == nil,
+              @"selected text elsewhere on screen cannot provide context");
+    sample = @"Before. A shared\ntext boundary. After.";
+    multiline_geometry = YES;
+    NSRange phrase_range = [sample rangeOfString:@"shared\ntext"];
+    result = selection_context_in_text_node(element, @"shared\ntext",
+        CGPointMake(phrase_range.location * 10 + 10, 10));
+    NSCAssert([[result[@"text"] substringWithRange:NSMakeRange(
+        [result[@"start"] unsignedIntegerValue], [result[@"end"] unsignedIntegerValue] -
+        [result[@"start"] unsignedIntegerValue])] isEqualToString:@"shared\ntext"],
+        @"range-less phrases preserve the selected line break and UTF-16 offsets");
+    NSCAssert(selection_context_in_text_node(element, @"shared\ntext",
+        CGPointMake(phrase_range.location * 10 + 10, 30)) == nil,
+        @"the empty area between selected lines does not identify the selection");
+    multiline_geometry = NO;
+    block_node = saved_block;
+    block_role = kAXGroupRole;
+    sample = @"Before. firstsecond after.";
+    paragraph = CFRangeMake(0, sample.length);
+    node_range = CFRangeMake(0, 13);
+    result = selection_context_in_text_node(selected_node, @"firstsecond", CGPointMake(100, 10));
+    NSCAssert([result[@"text"] isEqualToString:sample] &&
+              [result[@"start"] unsignedIntegerValue] == 8 &&
+              [result[@"end"] unsignedIntegerValue] == 19,
+              @"range-less selection spans adjacent inline nodes using the hit node's geometry");
+    NSString *prefix = [@"the " stringByPaddingToLength:160 withString:@"the " startingAtIndex:0];
+    sample = [prefix stringByAppendingString:@"the selected word."];
+    paragraph = CFRangeMake(0, sample.length);
+    node_range = CFRangeMake(prefix.length, sample.length - prefix.length);
+    result = selection_context_in_text_node(selected_node, @"the", CGPointMake(10, 10));
+    NSCAssert([result[@"start"] unsignedIntegerValue] == prefix.length,
+              @"repeated words in sibling nodes do not consume the hit node's geometry budget");
+    block_node = NULL;
+    sample = @"aa";
+    NSCAssert(selection_context_in_text_node(element, @"a", CGPointMake(10, 10)) == nil,
+              @"ambiguous geometry must not choose an arbitrary repeated occurrence");
+    sample = [[@"prefix " stringByPaddingToLength:10000 withString:@"text " startingAtIndex:0]
+        stringByAppendingString:@"world is here. Next sentence."];
+    position_supported = YES;
+    result = selection_context_in_text_node(element, @"world", CGPointMake(100020, 10));
+    NSCAssert(result && [result[@"text"] length] <= 8192 &&
+              [[result[@"text"] substringWithRange:NSMakeRange(
+                  [result[@"start"] unsignedIntegerValue], 5)] isEqualToString:@"world"],
+              @"a long text node uses point positioning and a bounded context window");
+    NSRange common = [sample rangeOfString:@"text" options:0 range:NSMakeRange(9000, 1000)];
+    result = selection_context_in_text_node(element, @"text", CGPointMake(common.location * 10 + 10, 10));
+    NSCAssert(result && [result[@"start"] unsignedIntegerValue] == 4095 &&
+              [[result[@"text"] substringWithRange:NSMakeRange(
+                  [result[@"start"] unsignedIntegerValue], 4)] isEqualToString:@"text"],
+              @"point positioning disambiguates a common word in a long repeated text node");
+    position_supported = NO;
+    sample = @"shared\ntext";
+    secure = YES;
+    NSCAssert(selection_context_in_text_node(element, @"shared\ntext", point) == nil,
+              @"range-less secure fields are rejected");
+    secure = NO;
+    geometry_supported = NO;
+    NSCAssert(selection_context_in_text_node(element, @"shared\ntext", point) == nil,
+              @"text without range geometry is insufficient");
+    block_node = saved_block;
     CFRelease(selected_node);
     CFRelease(sibling_node);
     CFRelease(block_node);

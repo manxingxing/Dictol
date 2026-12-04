@@ -307,12 +307,48 @@ test('selection context validates source and the actual range, including repeate
   const text = '😀 world is here. Another world is there.'
   const start = text.lastIndexOf('world')
   const result = { text, start, end: start + 5, programName: 'Browser' }
+  const positions = []
   const { captureSelectionContext } = await load('main/accessibility/selection-context.ts', {
-    '@dictol/accessibility-native': { readAccessibleSelection: async () => ({ result }) },
+    '@dictol/accessibility-native': {
+      readAccessibleSelection: async (...args) => {
+        positions.push(args)
+        return { result }
+      }
+    },
     '../ocr/ocr-text': { sentenceContextAt }
   })
   const capture = { text: 'world', programName: 'Browser' }
   assert.equal((await captureSelectionContext(capture)).sentence, 'Another world is there.')
+  assert.deepEqual(positions.at(-1), [])
+  await captureSelectionContext({ ...capture, posLevel: 1, mousePosEnd: { x: 35, y: 40 } })
+  assert.deepEqual(positions.at(-1), process.platform === 'darwin' ? [[{ x: 35, y: 40 }]] : [])
+  await captureSelectionContext({
+    ...capture,
+    posLevel: 3,
+    startTop: { x: 12, y: 20 },
+    startBottom: { x: 12, y: 40 }
+  })
+  assert.deepEqual(positions.at(-1), process.platform === 'darwin' ? [[{ x: 12, y: 30 }]] : [])
+  await captureSelectionContext({
+    ...capture,
+    posLevel: 3,
+    startTop: { x: 12, y: 0 },
+    startBottom: { x: 12, y: 60 },
+    mousePosEnd: { x: 30, y: 50 },
+    mousePosStart: { x: 20, y: 10 }
+  })
+  assert.deepEqual(
+    positions.at(-1),
+    process.platform === 'darwin'
+      ? [
+          [
+            { x: 30, y: 50 },
+            { x: 20, y: 10 },
+            { x: 12, y: 30 }
+          ]
+        ]
+      : []
+  )
   assert.equal(await captureSelectionContext({ ...capture, programName: 'Editor' }), undefined)
   assert.equal(await captureSelectionContext({ ...capture, text: 'other' }), undefined)
   Object.assign(result, { text: 'A world \r\nOther text.', start: 1, end: 10 })

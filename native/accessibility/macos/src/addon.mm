@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string>
+#include <cmath>
+#include <vector>
 
 #include "editable_replacement.h"
 
@@ -11,7 +13,8 @@
 extern "C" int dictol_read_mac_accessible_text(double x, double y, int include_context,
                                                  uint8_t **output, size_t *output_length);
 extern "C" void dictol_free_mac_accessible_text(uint8_t *bytes);
-extern "C" int dictol_read_mac_accessible_selection(uint8_t **output, size_t *output_length);
+extern "C" int dictol_read_mac_accessible_selection(const double *points, size_t point_count,
+                                                    uint8_t **output, size_t *output_length);
 
 enum class WorkKind {
     ReadText,
@@ -29,6 +32,7 @@ struct AccessibilityWork {
     double x;
     double y;
     bool include_context;
+    std::vector<double> selection_points;
     std::string session_id;
     std::string translated_text;
     uint8_t *json;
@@ -68,7 +72,9 @@ static void execute_lookup(napi_env, void *data) {
                 work->x, work->y, work->include_context ? 1 : 0, &work->json, &work->json_length);
             break;
         case WorkKind::ReadSelection:
-            work->result = dictol_read_mac_accessible_selection(&work->json, &work->json_length);
+            work->result = dictol_read_mac_accessible_selection(
+                work->selection_points.data(), work->selection_points.size() / 2,
+                &work->json, &work->json_length);
             break;
         case WorkKind::CaptureEditableSelection:
             work->result = dictol_mac_capture_editable_selection(&work->json, &work->json_length);
@@ -172,9 +178,37 @@ static napi_value read_accessible_text(napi_env env, napi_callback_info info) {
     return schedule_lookup(env, work, "readAccessibleText");
 }
 
-static napi_value read_accessible_selection(napi_env env, napi_callback_info) {
+static napi_value read_accessible_selection(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1];
+    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
     auto *work = new AccessibilityWork{};
     work->kind = WorkKind::ReadSelection;
+    if (argc != 0) {
+        bool is_array = false;
+        uint32_t length = 0;
+        bool valid = napi_is_array(env, argv[0], &is_array) == napi_ok && is_array &&
+            napi_get_array_length(env, argv[0], &length) == napi_ok && length <= 3;
+        for (uint32_t index = 0; valid && index < length; index++) {
+            napi_value point, x_value, y_value;
+            double x, y;
+            valid = napi_get_element(env, argv[0], index, &point) == napi_ok &&
+                napi_get_named_property(env, point, "x", &x_value) == napi_ok &&
+                napi_get_named_property(env, point, "y", &y_value) == napi_ok &&
+                napi_get_value_double(env, x_value, &x) == napi_ok &&
+                napi_get_value_double(env, y_value, &y) == napi_ok &&
+                std::isfinite(x) && std::isfinite(y);
+            if (valid) {
+                work->selection_points.push_back(x);
+                work->selection_points.push_back(y);
+            }
+        }
+        if (!valid) {
+            delete work;
+            napi_throw_type_error(env, nullptr, "readAccessibleSelection expects up to three finite screen points");
+            return nullptr;
+        }
+    }
     return schedule_lookup(env, work, "readAccessibleSelection");
 }
 

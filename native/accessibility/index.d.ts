@@ -74,7 +74,9 @@ export interface EditableSelectionReplaceResult {
 }
 
 /** Read the focused application's selection and bounded surrounding text. Offsets are UTF-16. */
-export declare function readAccessibleSelection(): Promise<AccessibleSelectionLookup>
+export declare function readAccessibleSelection(
+  points?: Array<{ x: number; y: number }>
+): Promise<AccessibleSelectionLookup>
 
 /** Read a word and its bounds; includeContext also returns text and its UTF-16 offset. */
 export declare function readAccessibleText(
