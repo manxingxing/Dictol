@@ -7,21 +7,30 @@ export class OcrStatusWindow {
   private statusWindowReady: Promise<boolean> | undefined
   private statusMessagePending = false
 
-  async showProgress(region: Rectangle): Promise<void> {
+  async showProgress(anchor: Point | Rectangle, message?: string): Promise<void> {
     try {
       this.close()
-      this.statusWindow = this.createStatusWindow(region)
-      await this.statusWindowReady
+      const window = this.createStatusWindow(anchor, message)
+      this.statusWindow = window
+      const loaded = await this.statusWindowReady
+      if (loaded && message && !window.isDestroyed() && this.statusWindow === window) {
+        await window.webContents.executeJavaScript(
+          `document.body.dataset.state = ''; document.getElementById('message').textContent = ${JSON.stringify(message)}`
+        )
+        if (!window.isDestroyed() && this.statusWindow === window && !this.statusMessagePending) {
+          window.showInactive()
+        }
+      }
     } catch {
-      // Continue recognition if the progress window fails to open.
+      // Continue work if the progress window fails to open.
     }
   }
 
-  showMessage(anchor: Point | Rectangle, message: string): void {
+  showMessage(anchor: Point | Rectangle, message: string, durationMs = 1000): void {
     this.statusMessagePending = true
     let window = this.statusWindow
     if (!window || window.isDestroyed()) {
-      window = this.createStatusWindow(anchor)
+      window = this.createStatusWindow(anchor, message)
       this.statusWindow = window
     }
     if (window.isVisible()) window.hide()
@@ -37,7 +46,7 @@ export class OcrStatusWindow {
         feedbackWindow.showInactive()
         setTimeout(() => {
           if (this.statusWindow === feedbackWindow) this.close()
-        }, 1000).unref()
+        }, durationMs).unref()
       } catch {
         if (this.statusWindow === feedbackWindow) this.close()
       }
@@ -83,9 +92,12 @@ export class OcrStatusWindow {
     }
   }
 
-  private createStatusWindow(anchor: Point | Rectangle): BrowserWindow {
+  private createStatusWindow(
+    anchor: Point | Rectangle,
+    customProgressMessage?: string
+  ): BrowserWindow {
     const window = new BrowserWindow({
-      ...this.statusBounds(anchor),
+      ...this.statusBounds(anchor, customProgressMessage),
       show: false,
       frame: false,
       transparent: true,
@@ -106,7 +118,12 @@ export class OcrStatusWindow {
     this.statusWindowReady = window
       .loadURL(resolveRendererUrl('screenshot-progress.html'))
       .then(() => {
-        if (!window.isDestroyed() && this.statusWindow === window && !this.statusMessagePending)
+        if (
+          !window.isDestroyed() &&
+          this.statusWindow === window &&
+          !this.statusMessagePending &&
+          !customProgressMessage
+        )
           window.showInactive()
         return true
       })

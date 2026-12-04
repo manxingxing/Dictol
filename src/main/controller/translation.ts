@@ -10,6 +10,8 @@ import {
   TRANSLATION_LANGUAGES,
   type ClipboardTranslationSettingResult,
   type ClipboardTranslationStatus,
+  type ReplaceEditableSelectionShortcutResult,
+  type ReplaceEditableSelectionShortcutStatus,
   type SelectionTranslationShortcutResult,
   type SelectionTranslationShortcutStatus,
   type TranslationLanguage,
@@ -19,8 +21,10 @@ import {
 } from '../../shared/translation'
 import {
   CLIPBOARD_TRANSLATION_SHORTCUT,
+  REPLACE_EDITABLE_SELECTION_SHORTCUT,
   TRANSLATE_SELECTION_SHORTCUT
 } from '../../shared/shortcuts'
+import { isEditableReplacementSupported } from '../accessibility/editable-replacement'
 import { BaseController } from './base-controller'
 
 export class TranslationController extends BaseController {
@@ -34,6 +38,7 @@ export class TranslationController extends BaseController {
     ipcMain.handle('translation:remove-provider', this.removeProvider)
     ipcMain.handle('translation:reorder-providers', this.reorderProviders)
     ipcMain.handle('translation:set-target-language', this.setTargetLanguage)
+    ipcMain.handle('translation:set-secondary-target-language', this.setSecondaryTargetLanguage)
     ipcMain.handle('translation:test-provider', this.testProvider)
     ipcMain.handle('translation:open-language-settings', this.openLanguageSettings)
     ipcMain.handle('translation:list-models', this.listModels)
@@ -42,6 +47,8 @@ export class TranslationController extends BaseController {
     ipcMain.handle('translation:set-selection-shortcut', this.setSelectionShortcut)
     ipcMain.handle('translation:clipboard-shortcut-status', this.handleClipboardShortcutStatus)
     ipcMain.handle('translation:set-clipboard-shortcut', this.setClipboardShortcut)
+    ipcMain.handle('translation:replace-shortcut-status', this.handleReplaceShortcutStatus)
+    ipcMain.handle('translation:set-replace-shortcut', this.setReplaceShortcut)
     ipcMain.handle('translation:start', this.start)
     ipcMain.on('translation:cancel', this.cancel)
     ipcMain.handle('selection-translation:toggle-pin', this.togglePin)
@@ -185,6 +192,63 @@ export class TranslationController extends BaseController {
     return { ok: true, status: this.getClipboardShortcutStatus() }
   }
 
+  private readonly handleReplaceShortcutStatus = (
+    event: IpcMainInvokeEvent
+  ): ReplaceEditableSelectionShortcutStatus | null => {
+    if (!this.isMainSender(event.sender)) return null
+    return this.getReplaceShortcutStatus()
+  }
+
+  private getReplaceShortcutStatus(): ReplaceEditableSelectionShortcutStatus {
+    const config = this.runtime.appConfig.load()
+    return {
+      supported: isEditableReplacementSupported(),
+      registered: this.runtime.shortcutRegister.isRegistered(REPLACE_EDITABLE_SELECTION_SHORTCUT),
+      shortcut: config.shortcuts.replaceEditableSelection
+    }
+  }
+
+  private readonly setReplaceShortcut = (
+    event: IpcMainInvokeEvent,
+    shortcut: unknown
+  ): ReplaceEditableSelectionShortcutResult | null => {
+    if (!this.isMainSender(event.sender)) return null
+    if (typeof shortcut !== 'string' || shortcut.length > 64) {
+      return { ok: false, status: this.getReplaceShortcutStatus(), error: '无效的快捷键。' }
+    }
+    const normalized = shortcut.trim()
+    const previous = this.runtime.appConfig.load()
+    if (
+      normalized === previous.shortcuts.replaceEditableSelection &&
+      (!normalized ||
+        this.runtime.shortcutRegister.isRegistered(REPLACE_EDITABLE_SELECTION_SHORTCUT))
+    ) {
+      return { ok: true, status: this.getReplaceShortcutStatus() }
+    }
+    if (normalized && !isEditableReplacementSupported()) {
+      return {
+        ok: false,
+        status: this.getReplaceShortcutStatus(),
+        error: '当前平台不支持翻译并替换快捷键。'
+      }
+    }
+    this.runtime.appConfig.save({
+      ...previous,
+      shortcuts: { ...previous.shortcuts, replaceEditableSelection: normalized }
+    })
+    const registered = this.runtime.restartReplaceEditableSelectionShortcut()
+    if (normalized && !registered) {
+      this.runtime.appConfig.save(previous)
+      this.runtime.restartReplaceEditableSelectionShortcut()
+      return {
+        ok: false,
+        status: this.getReplaceShortcutStatus(),
+        error: '这个快捷键无效或已被占用，请更换快捷键。'
+      }
+    }
+    return { ok: true, status: this.getReplaceShortcutStatus() }
+  }
+
   private readonly saveProvider = (
     event: IpcMainInvokeEvent,
     request: TranslationSaveProviderRequest
@@ -216,6 +280,15 @@ export class TranslationController extends BaseController {
     if (!this.isMainSender(event.sender)) return null
     if (!TRANSLATION_LANGUAGES.includes(language)) throw new Error('不支持的目标语言。')
     return this.runtime.translationService.setTargetLanguage(language)
+  }
+
+  private readonly setSecondaryTargetLanguage = (
+    event: IpcMainInvokeEvent,
+    language: TranslationLanguage
+  ): TranslationPublicConfig | null => {
+    if (!this.isMainSender(event.sender)) return null
+    if (!TRANSLATION_LANGUAGES.includes(language)) throw new Error('不支持的第二语言。')
+    return this.runtime.translationService.setSecondaryTargetLanguage(language)
   }
 
   private readonly testProvider = async (event: IpcMainInvokeEvent, id: string): Promise<void> => {

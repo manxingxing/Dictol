@@ -9,6 +9,8 @@ import {
 import type {
   ClipboardTranslationSettingResult,
   ClipboardTranslationStatus,
+  ReplaceEditableSelectionShortcutResult,
+  ReplaceEditableSelectionShortcutStatus,
   ScreenshotTranslationSettingResult,
   ScreenshotTranslationStatus,
   SelectionTranslationShortcutResult,
@@ -18,6 +20,7 @@ import type {
 export const screenshotStatusQueryKey = ['translation', 'screenshot-status'] as const
 export const selectionShortcutStatusQueryKey = ['translation', 'selection-shortcut-status'] as const
 export const clipboardStatusQueryKey = ['translation', 'clipboard-status'] as const
+export const replaceShortcutStatusQueryKey = ['translation', 'replace-shortcut-status'] as const
 
 // 截图翻译
 export function useScreenshotTranslationStatus(): UseQueryResult<
@@ -55,10 +58,7 @@ export function useUpdateScreenshotShortcut(): UseMutationResult<
 }
 
 // 剪贴板翻译
-export function useClipboardTranslationStatus(): UseQueryResult<
-  ClipboardTranslationStatus,
-  Error
-> {
+export function useClipboardTranslationStatus(): UseQueryResult<ClipboardTranslationStatus, Error> {
   return useQuery({
     queryKey: clipboardStatusQueryKey,
     queryFn: async () => {
@@ -120,6 +120,41 @@ export function useUpdateSelectionTranslationShortcut(): UseMutationResult<
     },
     onSuccess: (result) => {
       if (result.ok) queryClient.setQueryData(selectionShortcutStatusQueryKey, result.status)
+    }
+  })
+}
+
+// 翻译并替换
+export function useReplaceEditableSelectionShortcutStatus(): UseQueryResult<
+  ReplaceEditableSelectionShortcutStatus,
+  Error
+> {
+  return useQuery({
+    queryKey: replaceShortcutStatusQueryKey,
+    queryFn: async () => {
+      const status = await window.dictol.translation.getReplaceShortcutStatus()
+      if (!status) throw new Error('无法读取翻译并替换快捷键设置。')
+      return status
+    },
+    refetchOnWindowFocus: true,
+    retry: false
+  })
+}
+
+export function useUpdateReplaceEditableSelectionShortcut(): UseMutationResult<
+  ReplaceEditableSelectionShortcutResult,
+  Error,
+  string
+> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (shortcut: string) => {
+      const result = await window.dictol.translation.setReplaceShortcut(shortcut)
+      if (!result) throw new Error('无法保存翻译并替换快捷键设置。')
+      return result
+    },
+    onSuccess: (result) => {
+      if (result.ok) queryClient.setQueryData(replaceShortcutStatusQueryKey, result.status)
     }
   })
 }

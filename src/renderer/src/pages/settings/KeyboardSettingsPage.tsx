@@ -9,9 +9,11 @@ import {
 import { useSilentOcrStatus, useUpdateSilentOcrShortcut } from '@/hooks/use-ocr-config'
 import {
   useClipboardTranslationStatus,
+  useReplaceEditableSelectionShortcutStatus,
   useSelectionTranslationShortcutStatus,
   useScreenshotTranslationStatus,
   useUpdateClipboardShortcut,
+  useUpdateReplaceEditableSelectionShortcut,
   useUpdateScreenshotShortcut,
   useUpdateSelectionTranslationShortcut
 } from '@/hooks/use-translation-shortcuts'
@@ -24,6 +26,7 @@ import { formatShortcut } from '@/lib/keyboard-shortcut'
 import { useAppStore } from '@/stores/app-store'
 import {
   CLIPBOARD_TRANSLATION_SHORTCUT,
+  REPLACE_EDITABLE_SELECTION_SHORTCUT,
   SCREENSHOT_TRANSLATION_SHORTCUT,
   SILENT_OCR_SHORTCUT,
   TRANSLATE_SELECTION_SHORTCUT
@@ -48,12 +51,16 @@ export function KeyboardSettingsPage(): React.JSX.Element {
   const resetSilentOcrShortcutMutation = updateSilentOcrShortcutMutation.reset
   const clipboardStatusQuery = useClipboardTranslationStatus()
   const clipboardStatus = clipboardStatusQuery.data
+  const replaceStatusQuery = useReplaceEditableSelectionShortcutStatus()
+  const replaceStatus = replaceStatusQuery.data
   const updateSelectionShortcutMutation = useUpdateSelectionTranslationShortcut()
   const updateScreenshotShortcutMutation = useUpdateScreenshotShortcut()
   const updateClipboardShortcutMutation = useUpdateClipboardShortcut()
+  const updateReplaceShortcutMutation = useUpdateReplaceEditableSelectionShortcut()
   const resetSelectionShortcutMutation = updateSelectionShortcutMutation.reset
   const resetScreenshotShortcutMutation = updateScreenshotShortcutMutation.reset
   const resetClipboardShortcutMutation = updateClipboardShortcutMutation.reset
+  const resetReplaceShortcutMutation = updateReplaceShortcutMutation.reset
   const shortcutError =
     updateMainShortcutMutation.error?.message ??
     (updateMainShortcutMutation.data?.ok === false
@@ -102,6 +109,15 @@ export function KeyboardSettingsPage(): React.JSX.Element {
     (clipboardStatus?.supported && clipboardStatus.shortcut && !clipboardStatus.registered
       ? `剪贴板翻译快捷键 ${formatShortcut(clipboardStatus.shortcut, window.dictol.platform)} 注册失败，可能已被系统或其他应用占用。请更换快捷键。`
       : null)
+  const replaceStatusMessage =
+    updateReplaceShortcutMutation.error?.message ??
+    (updateReplaceShortcutMutation.data?.ok === false
+      ? (updateReplaceShortcutMutation.data.error ?? '无法保存翻译并替换快捷键设置。')
+      : null) ??
+    replaceStatusQuery.error?.message ??
+    (replaceStatus?.supported && replaceStatus.shortcut && !replaceStatus.registered
+      ? `翻译并替换快捷键 ${formatShortcut(replaceStatus.shortcut, window.dictol.platform)} 注册失败，可能已被系统或其他应用占用。请更换快捷键。`
+      : null)
 
   useEffect(() => {
     if (selectionShortcutStatusQuery.dataUpdatedAt) resetSelectionShortcutMutation()
@@ -118,6 +134,10 @@ export function KeyboardSettingsPage(): React.JSX.Element {
   useEffect(() => {
     if (clipboardStatusQuery.dataUpdatedAt) resetClipboardShortcutMutation()
   }, [clipboardStatusQuery.dataUpdatedAt, resetClipboardShortcutMutation])
+
+  useEffect(() => {
+    if (replaceStatusQuery.dataUpdatedAt) resetReplaceShortcutMutation()
+  }, [replaceStatusQuery.dataUpdatedAt, resetReplaceShortcutMutation])
 
   const updateShortcut = async (shortcut: string): Promise<void> => {
     await updateMainShortcutMutation.mutateAsync(shortcut)
@@ -145,6 +165,10 @@ export function KeyboardSettingsPage(): React.JSX.Element {
 
   const updateClipboardShortcut = async (shortcut: string): Promise<void> => {
     await updateClipboardShortcutMutation.mutateAsync(shortcut)
+  }
+
+  const updateReplaceShortcut = async (shortcut: string): Promise<void> => {
+    await updateReplaceShortcutMutation.mutateAsync(shortcut)
   }
 
   return (
@@ -377,6 +401,34 @@ export function KeyboardSettingsPage(): React.JSX.Element {
             role="alert"
           >
             {clipboardStatusMessage}
+          </p>
+        )}
+        {replaceStatus?.supported && (
+          <SettingsRow
+            label="翻译并替换"
+            description={
+              !replaceStatus.shortcut
+                ? '未设置快捷键'
+                : replaceStatus.registered
+                  ? '翻译可编辑输入框中的所选文本并原地替换（无选区时自动全选）'
+                  : '快捷键未启用，请重新设置'
+            }
+          >
+            <ShortcutSettingControl
+              allowClear
+              command={REPLACE_EDITABLE_SELECTION_SHORTCUT}
+              currentShortcut={replaceStatus.shortcut}
+              onClear={() => updateReplaceShortcut('')}
+              onUpdate={updateReplaceShortcut}
+            />
+          </SettingsRow>
+        )}
+        {replaceStatusMessage && (
+          <p
+            className="border-b border-border bg-card px-4 py-2 text-xs text-destructive last:border-b-0"
+            role="alert"
+          >
+            {replaceStatusMessage}
           </p>
         )}
         <SettingsRow label="搜索词条" description="聚焦查词搜索框">

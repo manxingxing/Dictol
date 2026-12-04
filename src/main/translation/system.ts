@@ -3,7 +3,8 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { release } from 'node:os'
 import { join } from 'node:path'
-import type { TranslationRequest } from '../../shared/translation'
+import type { TranslationLanguage, TranslationRequest } from '../../shared/translation'
+import { detectLanguage } from '../../shared/translation-language'
 
 type SystemTranslationResult = {
   text?: string
@@ -28,10 +29,22 @@ export function isSystemTranslationAvailable(): boolean {
 
 export async function translateWithSystem(
   request: TranslationRequest,
-  signal: AbortSignal
+  signal: AbortSignal,
+  languagePreferences: readonly TranslationLanguage[] = []
 ): Promise<{ text: string; detectedSourceLanguage?: string }> {
   if (!isSystemTranslationAvailable()) {
     throw new Error('系统翻译需要 macOS 15 或更高版本。')
+  }
+
+  const resolvedSource =
+    request.sourceLanguage === 'auto'
+      ? detectLanguage(request.text, languagePreferences)
+      : request.sourceLanguage
+  if (!resolvedSource) {
+    throw new Error('无法识别源语言，请手动选择源语言。')
+  }
+  if (resolvedSource === request.targetLanguage) {
+    throw new Error('源语言和目标语言相同，无需翻译。')
   }
 
   return await new Promise((resolve, reject) => {
@@ -54,7 +67,10 @@ export async function translateWithSystem(
         const result = JSON.parse(output) as SystemTranslationResult
         if (result.error) throw new Error(result.error)
         if (!result.text?.trim()) throw new Error('系统翻译没有返回译文。')
-        resolve({ text: result.text, detectedSourceLanguage: result.detectedSourceLanguage })
+        resolve({
+          text: result.text,
+          detectedSourceLanguage: result.detectedSourceLanguage ?? resolvedSource
+        })
       } catch (error) {
         reject(
           error instanceof SyntaxError
@@ -66,7 +82,7 @@ export async function translateWithSystem(
     child.stdin.end(
       JSON.stringify({
         text: request.text,
-        sourceLanguage: request.sourceLanguage,
+        sourceLanguage: resolvedSource,
         targetLanguage: request.targetLanguage
       })
     )

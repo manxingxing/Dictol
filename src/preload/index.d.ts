@@ -30,6 +30,8 @@ import type { TouchBarPage, TouchBarState } from '../shared/touch-bar'
 import type {
   ClipboardTranslationSettingResult,
   ClipboardTranslationStatus,
+  ReplaceEditableSelectionShortcutResult,
+  ReplaceEditableSelectionShortcutStatus,
   ScreenshotTranslationSettingResult,
   ScreenshotTranslationStatus,
   SelectionTranslationShortcutResult,
@@ -509,6 +511,10 @@ declare global {
         setClipboardShortcut: (
           shortcut: string
         ) => Promise<ClipboardTranslationSettingResult | null>
+        getReplaceShortcutStatus: () => Promise<ReplaceEditableSelectionShortcutStatus | null>
+        setReplaceShortcut: (
+          shortcut: string
+        ) => Promise<ReplaceEditableSelectionShortcutResult | null>
         getConfig: () => Promise<TranslationPublicConfig | null>
         saveProvider: (
           request: TranslationSaveProviderRequest
@@ -516,6 +522,9 @@ declare global {
         removeProvider: (id: string) => Promise<TranslationPublicConfig | null>
         reorderProviders: (order: string[]) => Promise<TranslationPublicConfig | null>
         setTargetLanguage: (
+          language: TranslationLanguage
+        ) => Promise<TranslationPublicConfig | null>
+        setSecondaryTargetLanguage: (
           language: TranslationLanguage
         ) => Promise<TranslationPublicConfig | null>
         testProvider: (id: string) => Promise<void>

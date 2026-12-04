@@ -46,6 +46,8 @@ import type { TouchBarPage, TouchBarState } from '../shared/touch-bar'
 import type {
   ClipboardTranslationSettingResult,
   ClipboardTranslationStatus,
+  ReplaceEditableSelectionShortcutResult,
+  ReplaceEditableSelectionShortcutStatus,
   ScreenshotTranslationSettingResult,
   ScreenshotTranslationStatus,
   SelectionTranslationShortcutResult,
@@ -589,6 +591,12 @@ const api = Object.freeze({
       ipcRenderer.invoke('translation:clipboard-shortcut-status'),
     setClipboardShortcut: (shortcut: string): Promise<ClipboardTranslationSettingResult | null> =>
       ipcRenderer.invoke('translation:set-clipboard-shortcut', shortcut),
+    getReplaceShortcutStatus: (): Promise<ReplaceEditableSelectionShortcutStatus | null> =>
+      ipcRenderer.invoke('translation:replace-shortcut-status'),
+    setReplaceShortcut: (
+      shortcut: string
+    ): Promise<ReplaceEditableSelectionShortcutResult | null> =>
+      ipcRenderer.invoke('translation:set-replace-shortcut', shortcut),
     getConfig: (): Promise<TranslationPublicConfig | null> =>
       ipcRenderer.invoke('translation:get-config'),
     saveProvider: (
@@ -601,6 +609,10 @@ const api = Object.freeze({
       ipcRenderer.invoke('translation:reorder-providers', order),
     setTargetLanguage: (language: TranslationLanguage): Promise<TranslationPublicConfig | null> =>
       ipcRenderer.invoke('translation:set-target-language', language),
+    setSecondaryTargetLanguage: (
+      language: TranslationLanguage
+    ): Promise<TranslationPublicConfig | null> =>
+      ipcRenderer.invoke('translation:set-secondary-target-language', language),
     testProvider: (id: string): Promise<void> =>
       ipcRenderer.invoke('translation:test-provider', id),
     openLanguageSettings: (): Promise<void> =>

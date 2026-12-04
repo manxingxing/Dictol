@@ -21,6 +21,7 @@ import {
   type TranslationProviderConfig,
   type TranslationProviderKind
 } from '../shared/translation'
+import { defaultSecondaryTargetLanguage } from '../shared/translation-language'
 import {
   DEFAULT_WEB_SERVER_CONFIG,
   isValidWebServerPort,
@@ -45,6 +46,7 @@ export type AppConfig = {
     screenshotTranslation: string
     silentOcr: string
     clipboardTranslation: string
+    replaceEditableSelection: string
   }
   selection: {
     dictionaryGroupId: number | undefined
@@ -81,7 +83,8 @@ const DEFAULT_CONFIG: AppConfig = {
     ocrAi: 'Alt+T',
     screenshotTranslation: process.platform === 'darwin' ? 'Alt+R' : '',
     silentOcr: '',
-    clipboardTranslation: ''
+    clipboardTranslation: '',
+    replaceEditableSelection: ''
   },
   selection: {
     dictionaryGroupId: undefined,
@@ -105,6 +108,7 @@ const DEFAULT_CONFIG: AppConfig = {
   },
   translation: {
     targetLanguage: 'zh',
+    secondaryTargetLanguage: 'en',
     providers:
       process.platform === 'darwin'
         ? [
@@ -206,6 +210,7 @@ function parseConfig(value: unknown): AppConfig {
       screenshotTranslation?: unknown
       silentOcr?: unknown
       clipboardTranslation?: unknown
+      replaceEditableSelection?: unknown
     }
     selection?: { dictionaryGroupId?: unknown; excludedPrograms?: unknown }
     aiLookup?: {
@@ -224,7 +229,11 @@ function parseConfig(value: unknown): AppConfig {
       azure?: { region?: unknown; voice?: unknown }
       fish?: { model?: unknown; voiceId?: unknown }
     }
-    translation?: { targetLanguage?: unknown; providers?: unknown }
+    translation?: {
+      targetLanguage?: unknown
+      secondaryTargetLanguage?: unknown
+      providers?: unknown
+    }
     ocr?: Partial<MacOcrConfig & WindowsOcrConfig>
     webServer?: {
       port?: unknown
@@ -297,7 +306,11 @@ function parseConfig(value: unknown): AppConfig {
       clipboardTranslation:
         typeof candidate.shortcuts?.clipboardTranslation === 'string'
           ? candidate.shortcuts.clipboardTranslation.trim()
-          : DEFAULT_CONFIG.shortcuts.clipboardTranslation
+          : DEFAULT_CONFIG.shortcuts.clipboardTranslation,
+      replaceEditableSelection:
+        typeof candidate.shortcuts?.replaceEditableSelection === 'string'
+          ? candidate.shortcuts.replaceEditableSelection.trim()
+          : DEFAULT_CONFIG.shortcuts.replaceEditableSelection
     },
     selection: {
       dictionaryGroupId: normalizeDictionaryGroupId(candidate.selection?.dictionaryGroupId),
@@ -351,14 +364,29 @@ function parseConfig(value: unknown): AppConfig {
         voiceId: normalizeConfigString(candidate.tts?.fish?.voiceId, '')
       }
     },
-    translation: {
-      targetLanguage: TRANSLATION_LANGUAGES.includes(
+    translation: (() => {
+      const targetLanguage = TRANSLATION_LANGUAGES.includes(
         candidate.translation?.targetLanguage as TranslationConfig['targetLanguage']
       )
         ? (candidate.translation?.targetLanguage as TranslationConfig['targetLanguage'])
-        : DEFAULT_CONFIG.translation.targetLanguage,
-      providers: normalizeTranslationProviders(candidate.translation?.providers)
-    },
+        : DEFAULT_CONFIG.translation.targetLanguage
+      const rawSecondary = TRANSLATION_LANGUAGES.includes(
+        candidate.translation
+          ?.secondaryTargetLanguage as TranslationConfig['secondaryTargetLanguage']
+      )
+        ? (candidate.translation
+            ?.secondaryTargetLanguage as TranslationConfig['secondaryTargetLanguage'])
+        : defaultSecondaryTargetLanguage(targetLanguage)
+      const secondaryTargetLanguage =
+        rawSecondary === targetLanguage
+          ? defaultSecondaryTargetLanguage(targetLanguage)
+          : rawSecondary
+      return {
+        targetLanguage,
+        secondaryTargetLanguage,
+        providers: normalizeTranslationProviders(candidate.translation?.providers)
+      }
+    })(),
     webServer: normalizeWebServerConfig(candidate.webServer)
   }
 }
@@ -388,6 +416,7 @@ function cloneConfig(config: AppConfig): AppConfig {
     },
     translation: {
       targetLanguage: config.translation.targetLanguage,
+      secondaryTargetLanguage: config.translation.secondaryTargetLanguage,
       providers: config.translation.providers.map((provider) => ({
         ...provider,
         options: { ...provider.options }

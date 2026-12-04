@@ -42,12 +42,15 @@ const buildWindows = (targetTriple) => {
   const outputPath = join(outputDirectory, 'accessibility.node')
   copyFileSync(libraryPath, outputPath)
   const binary = readFileSync(outputPath)
-  if (
-    !['readAccessibleText', 'readAccessibleSelection'].every((name) =>
-      binary.includes(Buffer.from(name))
-    )
-  ) {
-    throw new Error(`Windows Accessibility addon is missing text lookup exports: ${outputPath}`)
+  const requiredExports = [
+    'readAccessibleText',
+    'readAccessibleSelection',
+    'captureEditableSelection',
+    'replaceEditableSelection',
+    'releaseEditableSelection'
+  ]
+  if (!requiredExports.every((name) => binary.includes(Buffer.from(name)))) {
+    throw new Error(`Windows Accessibility addon is missing required exports: ${outputPath}`)
   }
   console.log(`Built Windows Accessibility addon: ${resolve(outputPath)}`)
 }

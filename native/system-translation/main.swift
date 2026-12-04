@@ -17,24 +17,16 @@ private struct TranslationOutput: Encodable {
 }
 
 private struct TranslationView: View {
-    let input: TranslationInput
+    let text: String
+    let source: Locale.Language
+    let target: Locale.Language
     let finish: (TranslationOutput) -> Void
-
-    private var source: Locale.Language? {
-        let identifier = input.sourceLanguage == "auto"
-            ? detectSourceLanguage(input.text, excluding: input.targetLanguage)
-            : input.sourceLanguage
-        return identifier.map(Locale.Language.init(identifier:))
-    }
 
     var body: some View {
         Text(" ")
-            .translationTask(
-                source: source,
-                target: Locale.Language(identifier: input.targetLanguage)
-            ) { session in
+            .translationTask(source: source, target: target) { session in
                 do {
-                    let response = try await session.translate(input.text)
+                    let response = try await session.translate(text)
                     finish(.init(
                         text: response.targetText,
                         detectedSourceLanguage: response.sourceLanguage.languageCode?.identifier,
@@ -51,42 +43,31 @@ private struct TranslationView: View {
     }
 }
 
-private let supportedLanguages: [NLLanguage: String] = [
-    .simplifiedChinese: "zh",
-    .traditionalChinese: "zh",
-    .english: "en",
-    .japanese: "ja",
-    .korean: "ko",
-    .french: "fr",
-    .german: "de",
-]
-
-/// 将自动检测限定在应用支持的语言内，减少短文本因概率被无关语言稀释而回退 nil 的情况；
-/// 把握不足或命中目标语言时仍返回 nil，交由系统翻译自行判断。
-private func detectSourceLanguage(_ text: String, excluding targetLanguage: String) -> String? {
+private func detectFallbackSourceLanguage(_ text: String, excluding targetLanguage: String) -> String? {
     let recognizer = NLLanguageRecognizer()
-    recognizer.languageConstraints = Array(supportedLanguages.keys)
     recognizer.processString(text)
-    var scores: [String: Double] = [:]
-    for (language, probability) in recognizer.languageHypotheses(withMaximum: supportedLanguages.count) {
-        if let identifier = supportedLanguages[language] {
-            scores[identifier, default: 0] += probability
-        }
-    }
-    guard let best = scores.max(by: { $0.value < $1.value }),
-          best.value >= 0.4,
-          best.key != targetLanguage else { return nil }
-    return best.key
+    let hypotheses = recognizer.languageHypotheses(withMaximum: 2)
+        .sorted { $0.value > $1.value }
+    guard let best = hypotheses.first else { return nil }
+    let second = hypotheses.dropFirst().first?.value ?? 0
+    guard best.value >= 0.80, (best.value - second) >= 0.20 else { return nil }
+    let code = best.key.rawValue.lowercased().split(separator: "-").first.map(String.init)
+    guard let code, !code.isEmpty, code != targetLanguage else { return nil }
+    return code
 }
 
 @MainActor
 private final class TranslationApplication: NSObject, NSApplicationDelegate {
-    private let input: TranslationInput
+    private let text: String
+    private let source: Locale.Language
+    private let target: Locale.Language
     private var window: NSWindow?
     private var finished = false
 
-    init(input: TranslationInput) {
-        self.input = input
+    init(text: String, source: Locale.Language, target: Locale.Language) {
+        self.text = text
+        self.source = source
+        self.target = target
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -96,7 +77,9 @@ private final class TranslationApplication: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
-        window.contentView = NSHostingView(rootView: TranslationView(input: input, finish: finish))
+        window.contentView = NSHostingView(
+            rootView: TranslationView(text: text, source: source, target: target, finish: finish)
+        )
         window.alphaValue = 0
         window.orderFront(nil)
         self.window = window
@@ -117,16 +100,75 @@ private func write(_ result: TranslationOutput) {
 
 @main
 private struct Program {
-    @MainActor
-    static func main() {
+    static func main() async {
         do {
             let data = FileHandle.standardInput.readDataToEndOfFile()
             let input = try JSONDecoder().decode(TranslationInput.self, from: data)
-            let app = NSApplication.shared
-            app.setActivationPolicy(.accessory)
-            let delegate = TranslationApplication(input: input)
-            app.delegate = delegate
-            app.run()
+            let resolvedSource = input.sourceLanguage == "auto"
+                ? detectFallbackSourceLanguage(input.text, excluding: input.targetLanguage)
+                : input.sourceLanguage
+
+            guard let resolvedSource, !resolvedSource.isEmpty else {
+                write(.init(text: nil, detectedSourceLanguage: nil, error: "无法识别源语言，请手动选择源语言。"))
+                return
+            }
+
+            let sourceLanguage = Locale.Language(identifier: resolvedSource)
+            let targetLanguage = Locale.Language(identifier: input.targetLanguage)
+            let availability = await LanguageAvailability().status(
+                from: sourceLanguage,
+                to: targetLanguage
+            )
+
+            switch availability {
+            case .unsupported:
+                write(.init(text: nil, detectedSourceLanguage: nil, error: "系统翻译不支持当前语言对。"))
+                return
+            case .supported:
+                write(.init(
+                    text: nil,
+                    detectedSourceLanguage: nil,
+                    error: "系统翻译尚未下载对应语言包，请在「设置 → 翻译 → 管理语言」中下载。"
+                ))
+                return
+            case .installed:
+                break
+            @unknown default:
+                write(.init(text: nil, detectedSourceLanguage: nil, error: "系统翻译不支持当前语言对。"))
+                return
+            }
+
+            if #available(macOS 26.0, *) {
+                let session = TranslationSession(installedSource: sourceLanguage, target: targetLanguage)
+                do {
+                    let response = try await session.translate(input.text)
+                    write(.init(
+                        text: response.targetText,
+                        detectedSourceLanguage: response.sourceLanguage.languageCode?.identifier,
+                        error: nil
+                    ))
+                } catch {
+                    write(.init(
+                        text: nil,
+                        detectedSourceLanguage: nil,
+                        error: error.localizedDescription
+                    ))
+                }
+                return
+            }
+
+            // macOS 15.x: .installed precheck passed; .translationTask is the only supported API on macOS 15.
+            await MainActor.run {
+                let app = NSApplication.shared
+                app.setActivationPolicy(.accessory)
+                let delegate = TranslationApplication(
+                    text: input.text,
+                    source: sourceLanguage,
+                    target: targetLanguage
+                )
+                app.delegate = delegate
+                app.run()
+            }
         } catch {
             write(.init(text: nil, detectedSourceLanguage: nil, error: "系统翻译请求无效。"))
         }

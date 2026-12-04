@@ -72,6 +72,17 @@ export function TranslationSettingsPage(): React.JSX.Element {
   } | null>(null)
   const verifyingProviderId = busyOperation?.kind === 'verify' ? busyOperation.id : null
   const openLanguageSettings = useOpenTranslationLanguageSettings()
+  const updateSecondaryTargetMutation = useMutation({
+    mutationFn: (language: TranslationLanguage) =>
+      window.dictol.translation.setSecondaryTargetLanguage(language),
+    onSuccess: (next) => {
+      if (next) setConfig(next)
+      setError('')
+    },
+    onError: (cause) => {
+      setError(cause instanceof Error ? cause.message : '保存失败。')
+    }
+  })
   useEffect(() => {
     void window.dictol.translation
       .getConfig()
@@ -162,7 +173,7 @@ export function TranslationSettingsPage(): React.JSX.Element {
             aria-label="默认目标语言"
             id="translation-target"
             className="h-9 rounded-md border border-input bg-background px-3 text-sm"
-            disabled={!config || Boolean(busyOperation)}
+            disabled={!config || Boolean(busyOperation) || updateSecondaryTargetMutation.isPending}
             onChange={(event) =>
               void apply('target', () =>
                 window.dictol.translation.setTargetLanguage(
@@ -171,6 +182,24 @@ export function TranslationSettingsPage(): React.JSX.Element {
               )
             }
             value={config?.targetLanguage ?? 'zh'}
+          >
+            {TRANSLATION_LANGUAGES.map((language) => (
+              <option key={language} value={language}>
+                {TRANSLATION_LANGUAGE_NAMES[language]}
+              </option>
+            ))}
+          </select>
+        </SettingsRow>
+        <SettingsRow label="第二语言" description="源语言与默认目标语言相同时自动翻译到此语言">
+          <select
+            aria-label="第二语言"
+            id="translation-secondary-target"
+            className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+            disabled={!config || Boolean(busyOperation) || updateSecondaryTargetMutation.isPending}
+            onChange={(event) =>
+              updateSecondaryTargetMutation.mutate(event.target.value as TranslationLanguage)
+            }
+            value={config?.secondaryTargetLanguage ?? 'en'}
           >
             {TRANSLATION_LANGUAGES.map((language) => (
               <option key={language} value={language}>

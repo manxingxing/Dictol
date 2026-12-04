@@ -1,6 +1,7 @@
 import { createAiCompletionBody } from '../ai-model-adapter'
 import { createOpenAiClient } from '../lib/openai-client'
 import type {
+  TranslationLanguage,
   TranslationProviderConfig,
   TranslationProviderKind,
   TranslationRequest
@@ -19,6 +20,7 @@ export type TranslationAdapterContext = {
   request: TranslationRequest
   signal: AbortSignal
   onDelta: (text: string) => void
+  languagePreferences?: readonly TranslationLanguage[]
 }
 
 export type TranslationAdapter = (
@@ -26,7 +28,8 @@ export type TranslationAdapter = (
 ) => Promise<{ text: string; detectedSourceLanguage?: string }>
 
 export const adapters: Record<TranslationProviderKind, TranslationAdapter> = {
-  system: ({ request, signal }) => translateWithSystem(request, signal),
+  system: ({ request, signal, languagePreferences }) =>
+    translateWithSystem(request, signal, languagePreferences),
   'openai-compatible': translateWithOpenAiCompatible,
   google: translateWithGoogle,
   'youdao-web': translateWithYoudaoWeb,

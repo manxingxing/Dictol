@@ -27,6 +27,7 @@ const output = join(outputDirectory, 'accessibility.node')
 const objectDirectory = join(packageRoot, 'target', `macos-${targetArch}`)
 mkdirSync(objectDirectory, { recursive: true })
 const bridgeObject = join(objectDirectory, 'accessibility.o')
+const editableObject = join(objectDirectory, 'editable_replacement.o')
 const addonObject = join(objectDirectory, 'addon.o')
 const sdk = execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], {
   encoding: 'utf8'
@@ -46,6 +47,21 @@ execFileSync(
     join(sourceRoot, 'accessibility.m'),
     '-o',
     bridgeObject,
+    ...commonArgs,
+    '-fobjc-arc',
+    '-fblocks'
+  ],
+  { stdio: 'inherit' }
+)
+execFileSync(
+  'clang',
+  [
+    '-x',
+    'objective-c',
+    '-c',
+    join(sourceRoot, 'editable_replacement.m'),
+    '-o',
+    editableObject,
     ...commonArgs,
     '-fobjc-arc',
     '-fblocks'
@@ -82,6 +98,7 @@ execFileSync(
     archFlag,
     `-mmacosx-version-min=${deploymentTarget}`,
     bridgeObject,
+    editableObject,
     addonObject,
     '-framework',
     'ApplicationServices',

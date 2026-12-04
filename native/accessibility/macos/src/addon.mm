@@ -3,6 +3,9 @@
 
 #include <stdint.h>
 #include <stdlib.h>
+#include <string>
+
+#include "editable_replacement.h"
 
 // The Objective-C bridge allocates a UTF-8 JSON buffer; the caller must free it.
 extern "C" int dictol_read_mac_accessible_text(double x, double y, int include_context,
@@ -10,14 +13,24 @@ extern "C" int dictol_read_mac_accessible_text(double x, double y, int include_c
 extern "C" void dictol_free_mac_accessible_text(uint8_t *bytes);
 extern "C" int dictol_read_mac_accessible_selection(uint8_t **output, size_t *output_length);
 
+enum class WorkKind {
+    ReadText,
+    ReadSelection,
+    CaptureEditableSelection,
+    ReplaceEditableSelection,
+    ReleaseEditableSelection
+};
+
 // Shared by the N-API worker and its completion callback until the promise settles.
 struct AccessibilityWork {
     napi_async_work work;
     napi_deferred deferred;
+    WorkKind kind;
     double x;
     double y;
     bool include_context;
-    bool selection;
+    std::string session_id;
+    std::string translated_text;
     uint8_t *json;
     size_t json_length;
     int result;
@@ -31,19 +44,58 @@ static napi_value make_error(napi_env env, const char *message) {
     return error;
 }
 
+static bool get_utf8_string(napi_env env, napi_value value, std::string *output) {
+    napi_valuetype type;
+    if (napi_typeof(env, value, &type) != napi_ok || type != napi_string) return false;
+    size_t length = 0;
+    if (napi_get_value_string_utf8(env, value, nullptr, 0, &length) != napi_ok) return false;
+    std::string buffer(length + 1, '\0');
+    size_t copied = 0;
+    if (napi_get_value_string_utf8(env, value, buffer.data(), buffer.size(), &copied) != napi_ok) {
+        return false;
+    }
+    buffer.resize(copied);
+    *output = std::move(buffer);
+    return true;
+}
+
 // Run synchronous Accessibility calls on a worker without using JavaScript APIs.
 static void execute_lookup(napi_env, void *data) {
     auto *work = static_cast<AccessibilityWork *>(data);
-    work->result = work->selection
-        ? dictol_read_mac_accessible_selection(&work->json, &work->json_length)
-        : dictol_read_mac_accessible_text(work->x, work->y, work->include_context ? 1 : 0,
-                                          &work->json, &work->json_length);
+    switch (work->kind) {
+        case WorkKind::ReadText:
+            work->result = dictol_read_mac_accessible_text(
+                work->x, work->y, work->include_context ? 1 : 0, &work->json, &work->json_length);
+            break;
+        case WorkKind::ReadSelection:
+            work->result = dictol_read_mac_accessible_selection(&work->json, &work->json_length);
+            break;
+        case WorkKind::CaptureEditableSelection:
+            work->result = dictol_mac_capture_editable_selection(&work->json, &work->json_length);
+            break;
+        case WorkKind::ReplaceEditableSelection:
+            work->result = dictol_mac_replace_editable_selection(
+                work->session_id.c_str(), work->translated_text.c_str(),
+                &work->json, &work->json_length);
+            break;
+        case WorkKind::ReleaseEditableSelection:
+            work->result = dictol_mac_release_editable_selection(work->session_id.c_str());
+            break;
+    }
 }
 
 // Back on the JavaScript thread, parse the native JSON and settle the promise.
 static void complete_lookup(napi_env env, napi_status status, void *data) {
     auto *work = static_cast<AccessibilityWork *>(data);
-    if (status == napi_ok && work->result && work->json) {
+    if (work->kind == WorkKind::ReleaseEditableSelection) {
+        if (status == napi_ok && work->result) {
+            napi_value undefined_value;
+            napi_get_undefined(env, &undefined_value);
+            napi_resolve_deferred(env, work->deferred, undefined_value);
+        } else {
+            napi_reject_deferred(env, work->deferred, make_error(env, "macOS Accessibility release failed"));
+        }
+    } else if (status == napi_ok && work->result && work->json) {
         napi_value json_text;
         napi_value global;
         napi_value json;
@@ -101,6 +153,7 @@ static napi_value read_accessible_text(napi_env env, napi_callback_info info) {
     }
 
     auto *work = new AccessibilityWork{};
+    work->kind = WorkKind::ReadText;
     napi_valuetype x_type;
     napi_valuetype y_type;
     napi_valuetype context_type;
@@ -119,10 +172,51 @@ static napi_value read_accessible_text(napi_env env, napi_callback_info info) {
     return schedule_lookup(env, work, "readAccessibleText");
 }
 
-static napi_value read_accessible_selection(napi_env env, napi_callback_info info) {
+static napi_value read_accessible_selection(napi_env env, napi_callback_info) {
     auto *work = new AccessibilityWork{};
-    work->selection = true;
+    work->kind = WorkKind::ReadSelection;
     return schedule_lookup(env, work, "readAccessibleSelection");
+}
+
+static napi_value capture_editable_selection(napi_env env, napi_callback_info) {
+    auto *work = new AccessibilityWork{};
+    work->kind = WorkKind::CaptureEditableSelection;
+    return schedule_lookup(env, work, "captureEditableSelection");
+}
+
+static napi_value replace_editable_selection(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value argv[2];
+    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 2) {
+        napi_throw_type_error(env, nullptr, "replaceEditableSelection expects (sessionId, translatedText)");
+        return nullptr;
+    }
+    auto *work = new AccessibilityWork{};
+    work->kind = WorkKind::ReplaceEditableSelection;
+    if (!get_utf8_string(env, argv[0], &work->session_id) ||
+        !get_utf8_string(env, argv[1], &work->translated_text)) {
+        delete work;
+        napi_throw_type_error(env, nullptr, "replaceEditableSelection expects (string, string)");
+        return nullptr;
+    }
+    return schedule_lookup(env, work, "replaceEditableSelection");
+}
+
+static napi_value release_editable_selection(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1];
+    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 1) {
+        napi_throw_type_error(env, nullptr, "releaseEditableSelection expects (sessionId)");
+        return nullptr;
+    }
+    auto *work = new AccessibilityWork{};
+    work->kind = WorkKind::ReleaseEditableSelection;
+    if (!get_utf8_string(env, argv[0], &work->session_id)) {
+        delete work;
+        napi_throw_type_error(env, nullptr, "releaseEditableSelection expects (string)");
+        return nullptr;
+    }
+    return schedule_lookup(env, work, "releaseEditableSelection");
 }
 
 static napi_value initialize(napi_env env, napi_value exports) {
@@ -130,9 +224,15 @@ static napi_value initialize(napi_env env, napi_value exports) {
         {"readAccessibleText", nullptr, read_accessible_text, nullptr, nullptr, nullptr,
          napi_default, nullptr},
         {"readAccessibleSelection", nullptr, read_accessible_selection, nullptr, nullptr, nullptr,
+         napi_default, nullptr},
+        {"captureEditableSelection", nullptr, capture_editable_selection, nullptr, nullptr, nullptr,
+         napi_default, nullptr},
+        {"replaceEditableSelection", nullptr, replace_editable_selection, nullptr, nullptr, nullptr,
+         napi_default, nullptr},
+        {"releaseEditableSelection", nullptr, release_editable_selection, nullptr, nullptr, nullptr,
          napi_default, nullptr}
     };
-    napi_define_properties(env, exports, 2, properties);
+    napi_define_properties(env, exports, 5, properties);
     return exports;
 }
 

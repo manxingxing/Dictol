@@ -10,6 +10,7 @@ import {
   type TranslationPublicConfig,
   type TranslationSourceLanguage
 } from '../../../shared/translation'
+import { resolveTargetLanguage } from '../../../shared/translation-language'
 
 type Status = 'idle' | 'running' | 'ready' | 'error'
 
@@ -20,6 +21,7 @@ export function TranslationPage(): React.JSX.Element {
   const [providerId, setProviderId] = useState('')
   const [sourceLanguage, setSourceLanguage] = useState<TranslationSourceLanguage>('auto')
   const [targetLanguage, setTargetLanguage] = useState<TranslationLanguage>('zh')
+  const manualTargetRef = useRef(false)
   const [input, setInput] = useState('')
   const [output, setOutput] = useState('')
   const [detectedSourceLanguage, setDetectedSourceLanguage] = useState('')
@@ -199,6 +201,7 @@ export function TranslationPage(): React.JSX.Element {
                 if (sourceLanguage === 'auto') return
                 const nextSource = targetLanguage
                 const nextTarget = sourceLanguage
+                manualTargetRef.current = true
                 setSourceLanguage(nextSource)
                 setTargetLanguage(nextTarget)
               }}
@@ -213,7 +216,10 @@ export function TranslationPage(): React.JSX.Element {
                 aria-label="目标语言"
                 className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
                 value={targetLanguage}
-                onChange={(event) => setTargetLanguage(event.target.value as TranslationLanguage)}
+                onChange={(event) => {
+                  manualTargetRef.current = true
+                  setTargetLanguage(event.target.value as TranslationLanguage)
+                }}
               >
                 {TRANSLATION_LANGUAGES.map((language) => (
                   <option key={language} value={language}>
@@ -234,7 +240,18 @@ export function TranslationPage(): React.JSX.Element {
           <div className="flex justify-end p-3">
             <Button
               disabled={!input.trim() || !providerId || status === 'running'}
-              onClick={() => void translate(input, providerId, sourceLanguage, targetLanguage)}
+              onClick={() => {
+                const effectiveTarget =
+                  sourceLanguage === 'auto' && !manualTargetRef.current && config
+                    ? resolveTargetLanguage(
+                        input,
+                        config.targetLanguage,
+                        config.secondaryTargetLanguage
+                      )
+                    : targetLanguage
+                if (effectiveTarget !== targetLanguage) setTargetLanguage(effectiveTarget)
+                void translate(input, providerId, sourceLanguage, effectiveTarget)
+              }}
             >
               {status === 'running' ? <LoaderCircle className="animate-spin" /> : <Languages />}
               {status === 'running' ? '翻译中…' : '翻译'}

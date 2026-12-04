@@ -27,6 +27,44 @@ export interface AccessibleText {
   height: number
 }
 
+export interface EditableSelectionAnchor {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface EditableSelectionCapture {
+  sessionId: string
+  text: string
+  selectedWholeField: boolean
+  anchor?: EditableSelectionAnchor
+  programName?: string
+}
+
+export interface EditableSelectionCaptureResult {
+  result?: EditableSelectionCapture
+  failure?: string
+}
+
+export interface EditableSelectionReplaceResult {
+  status: string
+  failure?: string
+}
+
+export declare function captureEditableSelection(): Promise<EditableSelectionCaptureResult>
+
 export declare function readAccessibleSelection(): Promise<AccessibleSelectionLookup>
 
-export declare function readAccessibleText(x: number, y: number, includeContext?: boolean | undefined | null): Promise<AccessibleLookup>
+export declare function readAccessibleText(
+  x: number,
+  y: number,
+  includeContext?: boolean | undefined | null
+): Promise<AccessibleLookup>
+
+export declare function releaseEditableSelection(sessionId: string): Promise<void>
+
+export declare function replaceEditableSelection(
+  sessionId: string,
+  translatedText: string
+): Promise<EditableSelectionReplaceResult>

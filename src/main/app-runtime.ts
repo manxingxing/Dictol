@@ -6,6 +6,7 @@ import { AppConfigStore, type AppConfig } from './app-config'
 import { TranslationActions } from './action/translation'
 import { ScreenshotOcrAction } from './action/screenshot-ocr'
 import { ClipboardTranslationAction } from './action/clipboard-translation'
+import { ReplaceEditableSelectionAction } from './action/replace-editable-selection'
 import { SelectionExplanationAction } from './action/selection-explanation'
 import { AiLookupService } from './ai-service'
 import { TranslationService } from './translation/service'
@@ -34,6 +35,7 @@ import {
   LOOKUP_WORD_ON_SHORTCUT,
   OCR_AI_SHORTCUT,
   OCR_DICTIONARY_SHORTCUT,
+  REPLACE_EDITABLE_SELECTION_SHORTCUT,
   SCREENSHOT_TRANSLATION_SHORTCUT,
   SHOW_MAIN_WINDOW_SHORTCUT,
   SILENT_OCR_SHORTCUT,
@@ -68,7 +70,8 @@ export class AppRuntime {
     explanation: new SelectionExplanationAction(this),
     translation: new TranslationActions(this),
     screenshotOcr: new ScreenshotOcrAction(this),
-    clipboardTranslation: new ClipboardTranslationAction(this)
+    clipboardTranslation: new ClipboardTranslationAction(this),
+    replaceEditableSelection: new ReplaceEditableSelectionAction(this)
   }
   trayManager: TrayManager = new TrayManager(this)
   adBlockService: AdBlockService = new AdBlockService()
@@ -248,6 +251,7 @@ export class AppRuntime {
     this.registerLookupWordShortCut(config.shortcuts)
     this.registerSelectionTranslationShortcut(config)
     this.registerClipboardTranslationShortcut(config)
+    this.registerReplaceEditableSelectionShortcut(config)
     // On first launch IPC registers the popup handlers before enabling OCR shortcuts.
     if (this.initialized) this.registerOcrShortcuts(config)
     this.registerScreenshotTranslationShortcut(config)
@@ -317,6 +321,20 @@ export class AppRuntime {
     )
   }
 
+  restartReplaceEditableSelectionShortcut(): boolean {
+    return this.registerReplaceEditableSelectionShortcut(this.appConfig.load())
+  }
+
+  private registerReplaceEditableSelectionShortcut(config: AppConfig): boolean {
+    this.shortcutRegister.unregister(REPLACE_EDITABLE_SELECTION_SHORTCUT)
+    if (!config.shortcuts.replaceEditableSelection) return false
+    return this.shortcutRegister.register(
+      REPLACE_EDITABLE_SELECTION_SHORTCUT,
+      config.shortcuts.replaceEditableSelection,
+      { handleShortcut: () => this.actions.replaceEditableSelection.trigger() }
+    )
+  }
+
   restartMainWindowShortcut(): void {
     this.shortcutRegister.unregister(SHOW_MAIN_WINDOW_SHORTCUT)
     const config = this.appConfig.load()
@@ -376,6 +394,7 @@ export class AppRuntime {
     this.shortcutRegister.unregister(SCREENSHOT_TRANSLATION_SHORTCUT)
     this.shortcutRegister.unregister(SILENT_OCR_SHORTCUT)
     this.shortcutRegister.unregister(CLIPBOARD_TRANSLATION_SHORTCUT)
+    this.shortcutRegister.unregister(REPLACE_EDITABLE_SELECTION_SHORTCUT)
     const config = this.appConfig.load()
     this.initSelectionHook(config)
     this.registerGlobalShortCuts(config)
@@ -388,6 +407,7 @@ export class AppRuntime {
     this.selectionHookService.dispose()
     this.actions.explanation.dispose()
     this.actions.clipboardTranslation.dispose()
+    this.actions.replaceEditableSelection.dispose()
     this.actions.screenshotOcr.dispose()
     this.trayManager.dispose()
     this.adBlockService.dispose()

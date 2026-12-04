@@ -10,7 +10,7 @@ export default defineConfig({
       // SQLite implementation so electron-builder does not ship its unused
       // database drivers.
       externalizeDeps: {
-        exclude: ['drizzle-orm', 'hono', '@hono/node-server']
+        exclude: ['drizzle-orm', 'hono', '@hono/node-server', 'eld']
       },
       rollupOptions: {
         input: {

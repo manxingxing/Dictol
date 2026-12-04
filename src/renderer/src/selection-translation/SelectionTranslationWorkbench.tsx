@@ -27,6 +27,10 @@ import {
   type TranslationPublicProvider,
   type TranslationSourceLanguage
 } from '../../../shared/translation'
+import {
+  defaultSecondaryTargetLanguage,
+  resolveTargetLanguage
+} from '../../../shared/translation-language'
 
 type TranslationBatch = {
   version: number
@@ -58,6 +62,7 @@ export function SelectionTranslationWorkbench({
   const speech = useTranslationSpeech(input)
   const [sourceLanguage, setSourceLanguage] = useState<TranslationSourceLanguage>('auto')
   const [targetLanguage, setTargetLanguage] = useState<TranslationLanguage>('zh')
+  const manualTargetRef = useRef(false)
   const [sourceCollapsed, setSourceCollapsed] = useState(true)
   const [pinned, setPinned] = useState(selection?.pinned ?? false)
   const [batch, setBatch] = useState<TranslationBatch | null>(null)
@@ -106,7 +111,11 @@ export function SelectionTranslationWorkbench({
       .getConfig()
       .then((value) => {
         if (!active) return
-        const target = value?.targetLanguage ?? 'zh'
+        const defaultTarget = value?.targetLanguage ?? 'zh'
+        const secondaryTarget =
+          value?.secondaryTargetLanguage ?? defaultSecondaryTargetLanguage(defaultTarget)
+        const target = resolveTargetLanguage(selection.text, defaultTarget, secondaryTarget)
+        manualTargetRef.current = false
         setConfig(value)
         setInput(selection.text)
         setSourceLanguage('auto')
@@ -160,10 +169,16 @@ export function SelectionTranslationWorkbench({
 
   const submitTranslation = (
     source: TranslationSourceLanguage,
-    target: TranslationLanguage
+    target: TranslationLanguage,
+    allowAutoTarget = false
   ): void => {
     if (!input.trim() || !providers.length) return
-    translateAll(input, source, target, providers)
+    const effectiveTarget =
+      allowAutoTarget && source === 'auto' && !manualTargetRef.current && config
+        ? resolveTargetLanguage(input, config.targetLanguage, config.secondaryTargetLanguage)
+        : target
+    if (effectiveTarget !== targetLanguage) setTargetLanguage(effectiveTarget)
+    translateAll(input, source, effectiveTarget, providers)
   }
 
   const copySource = async (): Promise<void> => {
@@ -226,7 +241,7 @@ export function SelectionTranslationWorkbench({
                       onChange={(event) => {
                         const source = event.target.value as TranslationSourceLanguage
                         setSourceLanguage(source)
-                        submitTranslation(source, targetLanguage)
+                        submitTranslation(source, targetLanguage, source === 'auto')
                       }}
                       value={sourceLanguage}
                     >
@@ -244,6 +259,7 @@ export function SelectionTranslationWorkbench({
                     disabled={sourceLanguage === 'auto'}
                     onClick={() => {
                       if (sourceLanguage === 'auto') return
+                      manualTargetRef.current = true
                       setSourceLanguage(targetLanguage)
                       setTargetLanguage(sourceLanguage)
                       if (sourceLanguage !== targetLanguage) {
@@ -262,6 +278,7 @@ export function SelectionTranslationWorkbench({
                       className="h-6 w-[72px] rounded-md border border-input bg-background px-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                       onChange={(event) => {
                         const target = event.target.value as TranslationLanguage
+                        manualTargetRef.current = true
                         setTargetLanguage(target)
                         submitTranslation(sourceLanguage, target)
                       }}
@@ -341,7 +358,7 @@ export function SelectionTranslationWorkbench({
                       </div>
                       <Button
                         disabled={!input.trim() || !providers.length || pendingCount > 0}
-                        onClick={() => submitTranslation(sourceLanguage, targetLanguage)}
+                        onClick={() => submitTranslation(sourceLanguage, targetLanguage, true)}
                         size="xs"
                       >
                         {pendingCount > 0 ? (

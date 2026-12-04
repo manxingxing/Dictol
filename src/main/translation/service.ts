@@ -9,7 +9,8 @@ import {
   type TranslationProviderConfig,
   type TranslationPublicConfig,
   type TranslationRequest,
-  type TranslationSaveProviderRequest
+  type TranslationSaveProviderRequest,
+  type TranslationSourceLanguage
 } from '../../shared/translation'
 import { TranslationCredentialStore } from './credentials'
 import { adapters } from './providers'
@@ -30,6 +31,7 @@ export class TranslationService {
     const config = this.appConfig.load()
     return {
       targetLanguage: config.translation.targetLanguage,
+      secondaryTargetLanguage: config.translation.secondaryTargetLanguage,
       providers: config.translation.providers.map((provider) => {
         const credentials = this.credentials.get(provider.id)
         return {
@@ -145,9 +147,39 @@ export class TranslationService {
   setTargetLanguage(targetLanguage: TranslationLanguage): TranslationPublicConfig {
     if (!TRANSLATION_LANGUAGES.includes(targetLanguage)) throw new Error('不支持的目标语言。')
     const config = this.appConfig.load()
+    const secondaryTargetLanguage =
+      targetLanguage === config.translation.secondaryTargetLanguage
+        ? config.translation.targetLanguage
+        : config.translation.secondaryTargetLanguage
     this.appConfig.save({
       ...config,
-      translation: { ...config.translation, targetLanguage }
+      translation: {
+        ...config.translation,
+        targetLanguage,
+        secondaryTargetLanguage
+      }
+    })
+    return this.getConfig()
+  }
+
+  setSecondaryTargetLanguage(
+    secondaryTargetLanguage: TranslationLanguage
+  ): TranslationPublicConfig {
+    if (!TRANSLATION_LANGUAGES.includes(secondaryTargetLanguage)) {
+      throw new Error('不支持的第二语言。')
+    }
+    const config = this.appConfig.load()
+    const targetLanguage =
+      secondaryTargetLanguage === config.translation.targetLanguage
+        ? config.translation.secondaryTargetLanguage
+        : config.translation.targetLanguage
+    this.appConfig.save({
+      ...config,
+      translation: {
+        ...config.translation,
+        targetLanguage,
+        secondaryTargetLanguage
+      }
     })
     return this.getConfig()
   }
@@ -252,6 +284,106 @@ export class TranslationService {
     this.requests.delete(requestId)
   }
 
+  /**
+   * Used exclusively by "翻译并替换": tries enabled & ready providers in configured order,
+   * falling back to subsequent providers on failure until one succeeds or all fail.
+   */
+  async translateWithFallback(input: {
+    text: string
+    targetLanguage: TranslationLanguage
+    sourceLanguage?: TranslationSourceLanguage
+    signal: AbortSignal
+  }): Promise<{
+    text: string
+    providerId: string
+    providerName: string
+    detectedSourceLanguage?: string
+  }> {
+    const sourceLanguage = input.sourceLanguage ?? 'auto'
+    if (
+      typeof input.text !== 'string' ||
+      !input.text.trim() ||
+      input.text.length > TRANSLATION_MAX_TEXT_LENGTH ||
+      !TRANSLATION_LANGUAGES.includes(input.targetLanguage) ||
+      (sourceLanguage !== 'auto' && !TRANSLATION_LANGUAGES.includes(sourceLanguage)) ||
+      sourceLanguage === input.targetLanguage
+    ) {
+      throw new Error('翻译文本或语言设置无效。')
+    }
+
+    const config = this.appConfig.load()
+    const languagePreferences: readonly TranslationLanguage[] = [
+      config.translation.targetLanguage,
+      config.translation.secondaryTargetLanguage
+    ]
+    const candidates = config.translation.providers
+      .map((provider) => ({
+        provider,
+        credentials: this.credentials.get(provider.id)
+      }))
+      .filter(
+        ({ provider, credentials }) => provider.enabled && this.isReady(provider, credentials)
+      )
+
+    if (candidates.length === 0) {
+      throw new Error('请先在翻译设置中启用并配置至少一个翻译服务。')
+    }
+
+    let lastErrorMessage = '翻译失败。'
+    for (const { provider, credentials } of candidates) {
+      input.signal.throwIfAborted()
+      const attemptController = new AbortController()
+      let timedOut = false
+      const onParentAbort = (): void => attemptController.abort()
+      input.signal.addEventListener('abort', onParentAbort, { once: true })
+      const timeout = setTimeout(
+        () => {
+          timedOut = true
+          attemptController.abort()
+        },
+        provider.kind === 'system' ? SYSTEM_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS
+      )
+      try {
+        const result = await adapters[provider.kind]({
+          config: provider,
+          credentials,
+          request: {
+            providerId: provider.id,
+            text: input.text,
+            sourceLanguage,
+            targetLanguage: input.targetLanguage
+          },
+          signal: attemptController.signal,
+          languagePreferences,
+          onDelta: () => undefined
+        })
+        input.signal.throwIfAborted()
+        if (!result.text?.trim()) {
+          lastErrorMessage = `${provider.name}没有返回有效译文。`
+          continue
+        }
+        return {
+          text: result.text,
+          providerId: provider.id,
+          providerName: provider.name,
+          detectedSourceLanguage: result.detectedSourceLanguage
+        }
+      } catch (error) {
+        if (input.signal.aborted) throw error
+        lastErrorMessage = timedOut
+          ? `${provider.name}翻译超时。`
+          : error instanceof Error && error.message
+            ? error.message
+            : `${provider.name}翻译失败。`
+      } finally {
+        clearTimeout(timeout)
+        input.signal.removeEventListener('abort', onParentAbort)
+      }
+    }
+
+    throw new Error(lastErrorMessage)
+  }
+
   dispose(): void {
     for (const controller of this.requests.values()) controller.abort()
     this.requests.clear()
@@ -266,9 +398,10 @@ export class TranslationService {
     let timedOut = false
     let timeout: ReturnType<typeof setTimeout> | undefined
     try {
-      const provider = this.appConfig
-        .load()
-        .translation.providers.find((item) => item.id === request.providerId)
+      const appConfig = this.appConfig.load()
+      const provider = appConfig.translation.providers.find(
+        (item) => item.id === request.providerId
+      )
       if (!provider || !provider.enabled) throw new Error('翻译服务未启用。')
       timeout = setTimeout(
         () => {
@@ -285,6 +418,10 @@ export class TranslationService {
         credentials,
         request,
         signal: controller.signal,
+        languagePreferences: [
+          appConfig.translation.targetLanguage,
+          appConfig.translation.secondaryTargetLanguage
+        ],
         onDelta: (text) => {
           streamed = true
           if (!controller.signal.aborted) onEvent({ requestId, type: 'delta', text })
@@ -393,10 +530,7 @@ function normalizeOptions(
   }
   const options: Record<string, string> = {}
   for (const [key, item] of Object.entries(value)) {
-    if (
-      allowed[kind].includes(key) &&
-      typeof item === 'string'
-    ) {
+    if (allowed[kind].includes(key) && typeof item === 'string') {
       options[key] = item.trim()
     }
   }

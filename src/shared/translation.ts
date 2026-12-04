@@ -52,6 +52,18 @@ export type ClipboardTranslationSettingResult = {
   error?: string
 }
 
+export type ReplaceEditableSelectionShortcutStatus = {
+  supported: boolean
+  shortcut: string
+  registered: boolean
+}
+
+export type ReplaceEditableSelectionShortcutResult = {
+  ok: boolean
+  status: ReplaceEditableSelectionShortcutStatus
+  error?: string
+}
+
 export type TranslationProviderKind =
   | 'system'
   | 'google'
@@ -74,6 +86,7 @@ export type TranslationProviderConfig = {
 
 export type TranslationConfig = {
   targetLanguage: TranslationLanguage
+  secondaryTargetLanguage: TranslationLanguage
   providers: TranslationProviderConfig[]
 }
 
@@ -84,6 +97,7 @@ export type TranslationPublicProvider = TranslationProviderConfig & {
 
 export type TranslationPublicConfig = {
   targetLanguage: TranslationLanguage
+  secondaryTargetLanguage: TranslationLanguage
   providers: TranslationPublicProvider[]
 }
 
