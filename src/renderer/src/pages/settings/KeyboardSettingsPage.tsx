@@ -33,7 +33,15 @@ import {
 } from '../../../../shared/shortcuts'
 
 export function KeyboardSettingsPage(): React.JSX.Element {
-  const dictionaryLayout = useAppStore((state) => state.dictionaryLayout)
+  return (
+    <>
+      <GlobalShortcutSettings />
+      <AppShortcutSettings />
+    </>
+  )
+}
+
+function GlobalShortcutSettings(): React.JSX.Element {
   const keyboardStatusQuery = useKeyboardShortcutStatus()
   const status = keyboardStatusQuery.data
   const captureStatusQuery = useWordCaptureStatus()
@@ -172,7 +180,7 @@ export function KeyboardSettingsPage(): React.JSX.Element {
   }
 
   return (
-    <SettingsSection title="键盘">
+    <SettingsSection title="全局快捷键">
       <SettingsList>
         {status ? (
           <SettingsRow
@@ -431,6 +439,17 @@ export function KeyboardSettingsPage(): React.JSX.Element {
             {replaceStatusMessage}
           </p>
         )}
+      </SettingsList>
+    </SettingsSection>
+  )
+}
+
+function AppShortcutSettings(): React.JSX.Element {
+  const dictionaryLayout = useAppStore((state) => state.dictionaryLayout)
+
+  return (
+    <SettingsSection title="应用内快捷键">
+      <SettingsList>
         <SettingsRow label="搜索词条" description="聚焦查词搜索框">
           <kbd className="min-w-24 rounded-md border border-border bg-muted px-3 py-1.5 text-center text-sm font-medium">
             {formatShortcut('CommandOrControl+K', window.dictol.platform)}
