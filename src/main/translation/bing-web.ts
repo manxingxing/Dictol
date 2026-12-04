@@ -1,4 +1,7 @@
+import { net } from 'electron'
 import type { TranslationAdapter } from './providers'
+
+const PAGE_URL = 'https://www.bing.com/translator?mkt=zh-CN'
 
 const LANGUAGE_CODES = {
   zh: 'zh-Hans',
@@ -16,7 +19,6 @@ const HEADERS = {
 }
 
 type BingSession = {
-  origin: string
   ig: string
   iid: string
   key: string
@@ -35,7 +37,12 @@ let cachedSession: BingSession | undefined
 
 async function getSession(signal: AbortSignal): Promise<BingSession> {
   if (cachedSession && cachedSession.expiresAt > Date.now()) return cachedSession
-  const response = await fetch('https://cn.bing.com/translator', { headers: HEADERS, signal })
+  const response = await net.fetch(PAGE_URL, {
+    credentials: 'omit',
+    redirect: 'error',
+    headers: HEADERS,
+    signal
+  })
   if (!response.ok) throw new Error(`Bing 网页版初始化失败（${response.status}）。`)
   const html = await response.text()
   const ig = html.match(/IG:\s*"([^"]+)"/)?.[1]
@@ -44,13 +51,8 @@ async function getSession(signal: AbortSignal): Promise<BingSession> {
   const [key, token, lifetime] =
     raw?.split(',').map((part) => part.trim().replace(/^"|"$/g, '')) ?? []
   if (!ig || !iid || !key || !token) throw new Error('Bing 网页版没有返回翻译会话参数。')
-  const finalUrl = new URL(response.url)
-  if (finalUrl.protocol !== 'https:' || !/(^|\.)bing\.com$/i.test(finalUrl.hostname)) {
-    throw new Error('Bing 网页版跳转到了无效的服务地址。')
-  }
   const lifetimeMs = Number(lifetime)
   cachedSession = {
-    origin: finalUrl.origin,
     ig,
     iid,
     key,
@@ -67,10 +69,12 @@ async function requestTranslation(
   to: string,
   signal: AbortSignal
 ): Promise<BingResult> {
-  const url = new URL('/ttranslatev3', session.origin)
+  const url = new URL('/ttranslatev3', PAGE_URL)
   url.search = new URLSearchParams({ isVertical: '1', IG: session.ig, IID: session.iid }).toString()
-  const response = await fetch(url, {
+  const response = await net.fetch(url.href, {
     method: 'POST',
+    credentials: 'omit',
+    redirect: 'error',
     headers: HEADERS,
     body: new URLSearchParams({
       text,

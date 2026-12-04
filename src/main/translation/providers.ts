@@ -1,3 +1,4 @@
+import { net } from 'electron'
 import { createAiCompletionBody } from '../ai-model-adapter'
 import { createOpenAiClient } from '../lib/openai-client'
 import type {
@@ -46,8 +47,9 @@ async function translateWithGoogle({
   credentials,
   signal
 }: TranslationAdapterContext): ReturnType<TranslationAdapter> {
-  const response = await fetch('https://translation.googleapis.com/language/translate/v2', {
+  const response = await net.fetch('https://translation.googleapis.com/language/translate/v2', {
     method: 'POST',
+    credentials: 'omit',
     headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': credentials.apiKey },
     body: JSON.stringify({
       q: request.text,
@@ -87,8 +89,9 @@ async function translateWithMicrosoft({
   url.searchParams.set('api-version', '3.0')
   url.searchParams.set('to', request.targetLanguage)
   if (request.sourceLanguage !== 'auto') url.searchParams.set('from', request.sourceLanguage)
-  const response = await fetch(url, {
+  const response = await net.fetch(url.href, {
     method: 'POST',
+    credentials: 'omit',
     headers: {
       'Content-Type': 'application/json',
       'Ocp-Apim-Subscription-Key': credentials.apiKey,
@@ -117,8 +120,9 @@ async function translateWithDeepL({
   signal
 }: TranslationAdapterContext): ReturnType<TranslationAdapter> {
   const host = config.options.plan === 'free' ? 'api-free.deepl.com' : 'api.deepl.com'
-  const response = await fetch(`https://${host}/v2/translate`, {
+  const response = await net.fetch(`https://${host}/v2/translate`, {
     method: 'POST',
+    credentials: 'omit',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `DeepL-Auth-Key ${credentials.apiKey}`

@@ -1,3 +1,4 @@
+import { net } from 'electron'
 import { createHash, randomBytes } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { TranslationAdapter } from './providers'
@@ -55,8 +56,9 @@ export const translateWithBaidu: TranslationAdapter = async ({
     const sign = createHash('md5')
       .update(`${appId}${query}${salt}${credentials.secretKey}`, 'utf8')
       .digest('hex')
-    const response = await fetch(ENDPOINT, {
+    const response = await net.fetch(ENDPOINT, {
       method: 'POST',
+      credentials: 'omit',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         q: query,

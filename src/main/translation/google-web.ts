@@ -1,3 +1,4 @@
+import { net } from 'electron'
 import type { TranslationAdapter } from './providers'
 
 const LANGUAGE_CODES = {
@@ -19,8 +20,7 @@ export const translateWithGoogleWeb: TranslationAdapter = async ({ request, sign
   if (request.text.length > 5000) {
     throw new Error('Google 翻译网页版最多支持 5000 个字符。')
   }
-  const url = new URL('https://translate.googleapis.com/translate_a/single')
-  url.search = new URLSearchParams({
+  const body = new URLSearchParams({
     client: 'gtx',
     sl: LANGUAGE_CODES[request.sourceLanguage],
     tl: LANGUAGE_CODES[request.targetLanguage],
@@ -28,12 +28,15 @@ export const translateWithGoogleWeb: TranslationAdapter = async ({ request, sign
     dj: '1',
     ie: 'UTF-8',
     q: request.text
-  }).toString()
-  const response = await fetch(url, {
+  })
+  const response = await net.fetch('https://translate.google.com/translate_a/single', {
+    method: 'POST',
+    credentials: 'omit',
     headers: {
       'User-Agent':
         'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_0) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36'
     },
+    body,
     signal
   })
   if (response.status === 429) {
