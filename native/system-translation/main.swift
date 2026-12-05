@@ -14,12 +14,14 @@ private struct TranslationOutput: Encodable {
     let text: String?
     let detectedSourceLanguage: String?
     let error: String?
+    var errorCode: String? = nil
 }
 
 private let languagePackUnavailable = TranslationOutput(
     text: nil,
     detectedSourceLanguage: nil,
-    error: "系统翻译的语言包尚未就绪，请在「设置 → 翻译 → 管理语言」中检查。"
+    error: "系统翻译的语言包尚未就绪，请在「设置 → 翻译 → 管理语言」中检查。",
+    errorCode: "language-pack-unavailable"
 )
 
 private let unsupportedLanguagePair = TranslationOutput(
@@ -155,13 +157,7 @@ private struct Program {
             }
 
             // On macOS 15, SwiftUI sessions can prompt for downloads. Confirm readiness before opening one.
-            let availability = LanguageAvailability()
-            var status = await availability.status(from: sourceLanguage, to: targetLanguage)
-            if status == .supported {
-                // Give the system a moment to finish making the language assets available.
-                try await Task.sleep(for: .milliseconds(300))
-                status = await availability.status(from: sourceLanguage, to: targetLanguage)
-            }
+            let status = await LanguageAvailability().status(from: sourceLanguage, to: targetLanguage)
             switch status {
             case .installed:
                 break
