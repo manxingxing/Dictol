@@ -8,6 +8,7 @@ import type { TtsPlayback } from '../../../shared/tts'
 import type {
   SelectionTranslationPayload,
   TranslationEvent,
+  TranslationLanguage,
   TranslationPublicConfig,
   TranslationRequest
 } from '../../../shared/translation'
@@ -19,6 +20,7 @@ declare global {
       chromeMaterial: 'glass' | 'vibrancy' | 'mica' | null
       onUpdate: (callback: (payload: SelectionTranslationPayload) => void) => () => void
       getConfig: () => Promise<TranslationPublicConfig | null>
+      resolveTargetLanguage: (text: string) => Promise<TranslationLanguage | null>
       start: (request: TranslationRequest) => Promise<string | null>
       cancel: (requestId: string) => void
       onEvent: (callback: (event: TranslationEvent) => void) => () => void

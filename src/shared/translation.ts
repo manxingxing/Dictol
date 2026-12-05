@@ -2,6 +2,12 @@ export const TRANSLATION_LANGUAGES = ['zh', 'en', 'ja', 'ko', 'fr', 'de'] as con
 export type TranslationLanguage = (typeof TRANSLATION_LANGUAGES)[number]
 export type TranslationSourceLanguage = TranslationLanguage | 'auto'
 
+export function defaultSecondaryTargetLanguage(
+  targetLanguage: TranslationLanguage
+): TranslationLanguage {
+  return targetLanguage === 'zh' ? 'en' : 'zh'
+}
+
 export const TRANSLATION_LANGUAGE_NAMES: Record<TranslationLanguage, string> = {
   zh: '中文',
   en: '英语',
@@ -119,9 +125,15 @@ export type TranslationEvent =
 
 export type TranslationApi = {
   getConfig: () => Promise<TranslationPublicConfig | null>
+  resolveTargetLanguage: (text: string) => Promise<TranslationLanguage | null>
   start: (request: TranslationRequest) => Promise<string | null>
   cancel: (requestId: string) => void
   onEvent: (callback: (event: TranslationEvent) => void) => () => void
 }
 
-export type SelectionTranslationPayload = { text: string; version: number; pinned: boolean }
+export type SelectionTranslationPayload = {
+  text: string
+  version: number
+  pinned: boolean
+  targetLanguage: TranslationLanguage
+}

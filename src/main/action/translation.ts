@@ -34,11 +34,13 @@ export class TranslationActions {
   }
 
   showSelection(text: string, position = fitTranslationNearSelection()): void {
-    if (!text.trim() || text.length > TRANSLATION_MAX_TEXT_LENGTH) return
+    const trimmed = text.trim()
+    if (!trimmed || text.length > TRANSLATION_MAX_TEXT_LENGTH) return
     this.pendingPayload = {
-      text: text.trim(),
+      text: trimmed,
       version: ++this.selectionVersion,
-      pinned: this.pinned
+      pinned: this.pinned,
+      targetLanguage: this.runtime.translationService.resolveTargetLanguage(trimmed)
     }
     const window = this.runtime.windowManager.createSelectionTranslationWindow()
     if (this.webContentsId !== window.webContents.id) {

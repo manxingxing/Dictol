@@ -4,6 +4,7 @@ import { getSelectionSurfaceChromeMaterial } from '../shared/window-chrome'
 import type {
   SelectionTranslationPayload,
   TranslationEvent,
+  TranslationLanguage,
   TranslationPublicConfig,
   TranslationRequest
 } from '../shared/translation'
@@ -28,6 +29,8 @@ contextBridge.exposeInMainWorld(
     },
     getConfig: (): Promise<TranslationPublicConfig | null> =>
       ipcRenderer.invoke('translation:get-config'),
+    resolveTargetLanguage: (text: string): Promise<TranslationLanguage | null> =>
+      ipcRenderer.invoke('translation:resolve-target-language', text),
     start: (request: TranslationRequest): Promise<string | null> =>
       ipcRenderer.invoke('translation:start', request),
     cancel: (requestId: string): void => ipcRenderer.send('translation:cancel', requestId),

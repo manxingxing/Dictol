@@ -11,7 +11,7 @@ const esbuild = require('esbuild')
 const root = path.resolve(__dirname, '../..')
 
 const languageBundle = esbuild.build({
-  entryPoints: [path.join(root, 'src/shared/translation-language.ts')],
+  entryPoints: [path.join(root, 'src/main/translation/language.ts')],
   bundle: true,
   platform: 'node',
   format: 'cjs',
@@ -36,6 +36,15 @@ const appConfigBundle = esbuild.build({
   write: false
 })
 
+const controllerBundle = esbuild.build({
+  entryPoints: [path.join(root, 'src/main/controller/translation.ts')],
+  bundle: true,
+  platform: 'node',
+  format: 'cjs',
+  external: ['electron', '@dictol/accessibility-native'],
+  write: false
+})
+
 function loadBundle(code, filename, mocks = {}) {
   const mod = new Module(filename)
   mod.filename = filename
@@ -53,7 +62,7 @@ test('detectLanguage & resolveTargetLanguage: zh/en preference fallback and mixe
   const built = await languageBundle
   const { detectLanguage, resolveTargetLanguage } = loadBundle(
     built.outputFiles[0].text,
-    path.join(root, 'src/shared/translation-language.ts')
+    path.join(root, 'src/main/translation/language.ts')
   )
 
   // Short ambiguous Latin words prefer user's en preference under zh/en
@@ -92,7 +101,7 @@ test('single Latin words use the supported Latin languages and sentences keep th
   const built = await languageBundle
   const { detectLanguage, resolveTargetLanguage } = loadBundle(
     built.outputFiles[0].text,
-    path.join(root, 'src/shared/translation-language.ts')
+    path.join(root, 'src/main/translation/language.ts')
   )
 
   assert.equal(detectLanguage('barcodes', ['zh', 'en']), 'en')
@@ -110,7 +119,7 @@ test('detectLanguage & resolveTargetLanguage: zh/de, en/zh, ja/en and non-6 lang
   const built = await languageBundle
   const { detectLanguage, resolveTargetLanguage } = loadBundle(
     built.outputFiles[0].text,
-    path.join(root, 'src/shared/translation-language.ts')
+    path.join(root, 'src/main/translation/language.ts')
   )
 
   // zh/de: Gift leans toward de -> zh
@@ -157,6 +166,8 @@ test('AppConfigStore & TranslationService keep targetLanguage and secondaryTarge
     const initial = service.getConfig()
     assert.equal(initial.targetLanguage, 'zh')
     assert.equal(initial.secondaryTargetLanguage, 'en')
+    assert.equal(service.resolveTargetLanguage('barcodes'), 'zh')
+    assert.equal(service.resolveTargetLanguage('今天天气很好'), 'en')
     assert.equal(store.load().shortcuts.replaceEditableSelection, '')
 
     // Setting targetLanguage equal to secondaryTargetLanguage swaps them automatically
@@ -173,6 +184,60 @@ test('AppConfigStore & TranslationService keep targetLanguage and secondaryTarge
     const updated = service.setSecondaryTargetLanguage('ja')
     assert.equal(updated.targetLanguage, 'zh')
     assert.equal(updated.secondaryTargetLanguage, 'ja')
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true })
+  }
+})
+
+test('TranslationController resolves target language for authorized senders and validates input', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dictol-lang-controller-'))
+  try {
+    const handlers = new Map()
+    const electronMock = {
+      app: { getPath: () => tempDir, isPackaged: false, getAppPath: () => root },
+      safeStorage: { isEncryptionAvailable: () => false },
+      ipcMain: {
+        handle: (channel, fn) => handlers.set(channel, fn),
+        on: () => undefined
+      },
+      shell: { openExternal: async () => undefined }
+    }
+    const { AppConfigStore } = loadBundle(
+      (await appConfigBundle).outputFiles[0].text,
+      path.join(root, 'src/main/app-config.ts'),
+      { electron: electronMock }
+    )
+    const { TranslationService } = loadBundle(
+      (await configAndServiceBundle).outputFiles[0].text,
+      path.join(root, 'src/main/translation/service.ts'),
+      { electron: electronMock }
+    )
+    const { TranslationController } = loadBundle(
+      (await controllerBundle).outputFiles[0].text,
+      path.join(root, 'src/main/controller/translation.ts'),
+      { electron: electronMock, '@dictol/accessibility-native': {} }
+    )
+
+    const store = new AppConfigStore(path.join(tempDir, 'config.json'))
+    const service = new TranslationService(store)
+    const mainSender = { id: 1 }
+    const popupSender = { id: 2 }
+    const controller = new TranslationController({
+      mainWindow: { isDestroyed: () => false, webContents: mainSender },
+      windowManager: {
+        selectionTranslationWindow: { isDestroyed: () => false, webContents: popupSender }
+      },
+      translationService: service
+    })
+    controller.mount()
+
+    const resolveHandler = handlers.get('translation:resolve-target-language')
+    assert.equal(typeof resolveHandler, 'function')
+    assert.equal(resolveHandler({ sender: mainSender }, 'barcodes'), 'zh')
+    assert.equal(resolveHandler({ sender: popupSender }, '今天天气很好'), 'en')
+    assert.equal(resolveHandler({ sender: { id: 99 } }, 'barcodes'), null)
+    assert.throws(() => resolveHandler({ sender: mainSender }, '   '), /待识别的翻译文本无效/)
+    assert.throws(() => resolveHandler({ sender: mainSender }, 123), /待识别的翻译文本无效/)
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true })
   }

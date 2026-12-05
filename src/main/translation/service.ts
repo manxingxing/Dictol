@@ -14,6 +14,7 @@ import {
 } from '../../shared/translation'
 import { TranslationCredentialStore } from './credentials'
 import { adapters } from './providers'
+import { resolveTargetLanguage } from './language'
 import { isSystemTranslationAvailable } from './system'
 import { isAiProviderId, normalizeAiBaseUrl, parseAiExtraParams } from '../../shared/ai-settings'
 import { createOpenAiClient } from '../lib/openai-client'
@@ -182,6 +183,15 @@ export class TranslationService {
       }
     })
     return this.getConfig()
+  }
+
+  resolveTargetLanguage(text: string): TranslationLanguage {
+    const config = this.appConfig.load()
+    return resolveTargetLanguage(
+      text,
+      config.translation.targetLanguage,
+      config.translation.secondaryTargetLanguage
+    )
   }
 
   start(request: TranslationRequest, onEvent: (event: TranslationEvent) => void): string {

@@ -5,7 +5,7 @@ import { release } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { TranslationLanguage, TranslationRequest } from '../../shared/translation'
-import { detectLanguage } from '../../shared/translation-language'
+import { detectLanguage } from './language'
 
 const LANGUAGE_PACK_RETRY_DELAYS_MS = [500, 1_000]
 

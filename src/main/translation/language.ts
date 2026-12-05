@@ -1,5 +1,5 @@
 import { eld } from 'eld/medium'
-import type { TranslationLanguage } from './translation'
+import type { TranslationLanguage } from '../../shared/translation'
 
 const MAX_SAMPLE_LENGTH = 1000
 const HIGH_CONFIDENCE_MARGIN = 0.15
@@ -22,12 +22,6 @@ const SINGLE_LATIN_WORD_PATTERN =
 
 const latinWordDetector = eld.newInstance()
 latinWordDetector.setLanguageSubset([...LATIN_TRANSLATION_LANGUAGES])
-
-export function defaultSecondaryTargetLanguage(
-  targetLanguage: TranslationLanguage
-): TranslationLanguage {
-  return targetLanguage === 'zh' ? 'en' : 'zh'
-}
 
 export function normalizeLanguageCode(code: string | null | undefined): string | null {
   if (!code) return null

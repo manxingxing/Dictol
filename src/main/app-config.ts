@@ -15,13 +15,13 @@ import {
 import type { AiLookupConfig } from '../shared/ai-ipc'
 import { isAiProviderId } from '../shared/ai-settings'
 import {
+  defaultSecondaryTargetLanguage,
   SYSTEM_TRANSLATION_PROVIDER_ID,
   TRANSLATION_LANGUAGES,
   type TranslationConfig,
   type TranslationProviderConfig,
   type TranslationProviderKind
 } from '../shared/translation'
-import { defaultSecondaryTargetLanguage } from '../shared/translation-language'
 import {
   DEFAULT_WEB_SERVER_CONFIG,
   isValidWebServerPort,

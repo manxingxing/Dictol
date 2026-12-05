@@ -516,6 +516,7 @@ declare global {
           shortcut: string
         ) => Promise<ReplaceEditableSelectionShortcutResult | null>
         getConfig: () => Promise<TranslationPublicConfig | null>
+        resolveTargetLanguage: (text: string) => Promise<TranslationLanguage | null>
         saveProvider: (
           request: TranslationSaveProviderRequest
         ) => Promise<TranslationPublicConfig | null>

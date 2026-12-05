@@ -8,6 +8,7 @@ import {
 } from 'electron'
 import {
   TRANSLATION_LANGUAGES,
+  TRANSLATION_MAX_TEXT_LENGTH,
   type ClipboardTranslationSettingResult,
   type ClipboardTranslationStatus,
   type ReplaceEditableSelectionShortcutResult,
@@ -34,6 +35,7 @@ export class TranslationController extends BaseController {
 
   override mount(): void {
     ipcMain.handle('translation:get-config', this.getConfig)
+    ipcMain.handle('translation:resolve-target-language', this.resolveTargetLanguage)
     ipcMain.handle('translation:save-provider', this.saveProvider)
     ipcMain.handle('translation:remove-provider', this.removeProvider)
     ipcMain.handle('translation:reorder-providers', this.reorderProviders)
@@ -88,6 +90,17 @@ export class TranslationController extends BaseController {
   private readonly getConfig = (event: IpcMainInvokeEvent): TranslationPublicConfig | null => {
     if (!this.acceptsSender(event.sender)) return null
     return this.runtime.translationService.getConfig()
+  }
+
+  private readonly resolveTargetLanguage = (
+    event: IpcMainInvokeEvent,
+    text: unknown
+  ): TranslationLanguage | null => {
+    if (!this.acceptsSender(event.sender)) return null
+    if (typeof text !== 'string' || !text.trim() || text.length > TRANSLATION_MAX_TEXT_LENGTH) {
+      throw new Error('待识别的翻译文本无效。')
+    }
+    return this.runtime.translationService.resolveTargetLanguage(text)
   }
 
   private readonly handleSelectionShortcutStatus = (

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
 import { ArrowLeftRight, Check, Copy, Languages, LoaderCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -10,7 +11,6 @@ import {
   type TranslationPublicConfig,
   type TranslationSourceLanguage
 } from '../../../shared/translation'
-import { resolveTargetLanguage } from '../../../shared/translation-language'
 
 type Status = 'idle' | 'running' | 'ready' | 'error'
 
@@ -67,6 +67,10 @@ export function TranslationPage(): React.JSX.Element {
   }, [api])
 
   const availableProviders = config?.providers.filter((provider) => provider.available) ?? []
+  const resolveTargetLanguageMutation = useMutation({
+    mutationFn: (text: string) => api.resolveTargetLanguage(text)
+  })
+  const translating = status === 'running' || resolveTargetLanguageMutation.isPending
 
   const translate = useCallback(
     async (
@@ -151,6 +155,31 @@ export function TranslationPage(): React.JSX.Element {
     },
     [api]
   )
+
+  const handleTranslate = async (): Promise<void> => {
+    const content = input.trim()
+    if (!content || !providerId || translating) return
+    if (content.length > TRANSLATION_MAX_TEXT_LENGTH) {
+      void translate(content, providerId, sourceLanguage, targetLanguage)
+      return
+    }
+    const resolveVersion = ++requestVersionRef.current
+    let effectiveTarget = targetLanguage
+    if (sourceLanguage === 'auto' && !manualTargetRef.current && config) {
+      try {
+        const resolved = await resolveTargetLanguageMutation.mutateAsync(content)
+        if (resolveVersion !== requestVersionRef.current) return
+        if (resolved) effectiveTarget = resolved
+      } catch (resolveError) {
+        if (resolveVersion !== requestVersionRef.current) return
+        setError(resolveError instanceof Error ? resolveError.message : '语言识别失败。')
+        setStatus('error')
+        return
+      }
+    }
+    if (effectiveTarget !== targetLanguage) setTargetLanguage(effectiveTarget)
+    void translate(content, providerId, sourceLanguage, effectiveTarget)
+  }
 
   const copyResult = async (): Promise<void> => {
     if (!output) return
@@ -239,22 +268,11 @@ export function TranslationPage(): React.JSX.Element {
           />
           <div className="flex justify-end p-3">
             <Button
-              disabled={!input.trim() || !providerId || status === 'running'}
-              onClick={() => {
-                const effectiveTarget =
-                  sourceLanguage === 'auto' && !manualTargetRef.current && config
-                    ? resolveTargetLanguage(
-                        input,
-                        config.targetLanguage,
-                        config.secondaryTargetLanguage
-                      )
-                    : targetLanguage
-                if (effectiveTarget !== targetLanguage) setTargetLanguage(effectiveTarget)
-                void translate(input, providerId, sourceLanguage, effectiveTarget)
-              }}
+              disabled={!input.trim() || !providerId || translating}
+              onClick={() => void handleTranslate()}
             >
-              {status === 'running' ? <LoaderCircle className="animate-spin" /> : <Languages />}
-              {status === 'running' ? '翻译中…' : '翻译'}
+              {translating ? <LoaderCircle className="animate-spin" /> : <Languages />}
+              {translating ? '翻译中…' : '翻译'}
             </Button>
           </div>
         </div>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
 import {
   ArrowLeftRight,
   Check,
@@ -27,10 +28,6 @@ import {
   type TranslationPublicProvider,
   type TranslationSourceLanguage
 } from '../../../shared/translation'
-import {
-  defaultSecondaryTargetLanguage,
-  resolveTargetLanguage
-} from '../../../shared/translation-language'
 
 type TranslationBatch = {
   version: number
@@ -69,9 +66,14 @@ export function SelectionTranslationWorkbench({
   const [pendingCount, setPendingCount] = useState(0)
   const [error, setError] = useState('')
   const batchVersionRef = useRef(0)
+  const resolveVersionRef = useRef(0)
   const headerRef = useRef<HTMLElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const providers = config?.providers.filter((provider) => provider.available) ?? []
+  const resolveTargetLanguageMutation = useMutation({
+    mutationFn: (text: string) => api.resolveTargetLanguage(text)
+  })
+  const translating = pendingCount > 0 || resolveTargetLanguageMutation.isPending
 
   const translateAll = useCallback(
     (
@@ -111,10 +113,8 @@ export function SelectionTranslationWorkbench({
       .getConfig()
       .then((value) => {
         if (!active) return
-        const defaultTarget = value?.targetLanguage ?? 'zh'
-        const secondaryTarget =
-          value?.secondaryTargetLanguage ?? defaultSecondaryTargetLanguage(defaultTarget)
-        const target = resolveTargetLanguage(selection.text, defaultTarget, secondaryTarget)
+        const target = selection.targetLanguage
+        resolveVersionRef.current += 1
         manualTargetRef.current = false
         setConfig(value)
         setInput(selection.text)
@@ -135,6 +135,7 @@ export function SelectionTranslationWorkbench({
       })
     return () => {
       active = false
+      resolveVersionRef.current += 1
     }
   }, [api, selection, translateAll])
 
@@ -167,18 +168,34 @@ export function SelectionTranslationWorkbench({
     setPendingCount((count) => Math.max(0, count - 1))
   }, [])
 
-  const submitTranslation = (
+  const submitTranslation = async (
     source: TranslationSourceLanguage,
     target: TranslationLanguage,
     allowAutoTarget = false
-  ): void => {
-    if (!input.trim() || !providers.length) return
-    const effectiveTarget =
-      allowAutoTarget && source === 'auto' && !manualTargetRef.current && config
-        ? resolveTargetLanguage(input, config.targetLanguage, config.secondaryTargetLanguage)
-        : target
+  ): Promise<void> => {
+    const content = input.trim()
+    if (!content || !providers.length) return
+    const resolveVersion = ++resolveVersionRef.current
+    if (content.length > TRANSLATION_MAX_TEXT_LENGTH) {
+      translateAll(content, source, target, providers)
+      return
+    }
+    let effectiveTarget = target
+    if (allowAutoTarget && source === 'auto' && !manualTargetRef.current && config) {
+      try {
+        const resolved = await resolveTargetLanguageMutation.mutateAsync(content)
+        if (resolveVersion !== resolveVersionRef.current) return
+        if (resolved) effectiveTarget = resolved
+      } catch (cause) {
+        if (resolveVersion !== resolveVersionRef.current) return
+        setBatch(null)
+        setPendingCount(0)
+        setError(cause instanceof Error ? cause.message : '语言识别失败。')
+        return
+      }
+    }
     if (effectiveTarget !== targetLanguage) setTargetLanguage(effectiveTarget)
-    translateAll(input, source, effectiveTarget, providers)
+    translateAll(content, source, effectiveTarget, providers)
   }
 
   const copySource = async (): Promise<void> => {
@@ -241,7 +258,7 @@ export function SelectionTranslationWorkbench({
                       onChange={(event) => {
                         const source = event.target.value as TranslationSourceLanguage
                         setSourceLanguage(source)
-                        submitTranslation(source, targetLanguage, source === 'auto')
+                        void submitTranslation(source, targetLanguage, source === 'auto')
                       }}
                       value={sourceLanguage}
                     >
@@ -263,7 +280,7 @@ export function SelectionTranslationWorkbench({
                       setSourceLanguage(targetLanguage)
                       setTargetLanguage(sourceLanguage)
                       if (sourceLanguage !== targetLanguage) {
-                        submitTranslation(targetLanguage, sourceLanguage)
+                        void submitTranslation(targetLanguage, sourceLanguage)
                       }
                     }}
                     size="xs"
@@ -280,7 +297,7 @@ export function SelectionTranslationWorkbench({
                         const target = event.target.value as TranslationLanguage
                         manualTargetRef.current = true
                         setTargetLanguage(target)
-                        submitTranslation(sourceLanguage, target)
+                        void submitTranslation(sourceLanguage, target)
                       }}
                       value={targetLanguage}
                     >
@@ -357,16 +374,12 @@ export function SelectionTranslationWorkbench({
                         </Button>
                       </div>
                       <Button
-                        disabled={!input.trim() || !providers.length || pendingCount > 0}
-                        onClick={() => submitTranslation(sourceLanguage, targetLanguage, true)}
+                        disabled={!input.trim() || !providers.length || translating}
+                        onClick={() => void submitTranslation(sourceLanguage, targetLanguage, true)}
                         size="xs"
                       >
-                        {pendingCount > 0 ? (
-                          <LoaderCircle className="animate-spin" />
-                        ) : (
-                          <Languages />
-                        )}
-                        {pendingCount > 0 ? '翻译中…' : '翻译'}
+                        {translating ? <LoaderCircle className="animate-spin" /> : <Languages />}
+                        {translating ? '翻译中…' : '翻译'}
                       </Button>
                     </div>
                     {speech.error && (

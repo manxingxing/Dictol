@@ -1,6 +1,6 @@
 import { screen, type Point, type Rectangle } from 'electron'
 import { TRANSLATION_MAX_TEXT_LENGTH, type TranslationLanguage } from '../../shared/translation'
-import { resolveTargetLanguage } from '../../shared/translation-language'
+import { resolveTargetLanguage } from '../translation/language'
 import type { AppRuntime } from '../app-runtime'
 import {
   defaultEditableReplacementPlatform,

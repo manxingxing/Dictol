@@ -599,6 +599,8 @@ const api = Object.freeze({
       ipcRenderer.invoke('translation:set-replace-shortcut', shortcut),
     getConfig: (): Promise<TranslationPublicConfig | null> =>
       ipcRenderer.invoke('translation:get-config'),
+    resolveTargetLanguage: (text: string): Promise<TranslationLanguage | null> =>
+      ipcRenderer.invoke('translation:resolve-target-language', text),
     saveProvider: (
       request: TranslationSaveProviderRequest
     ): Promise<TranslationPublicConfig | null> =>
