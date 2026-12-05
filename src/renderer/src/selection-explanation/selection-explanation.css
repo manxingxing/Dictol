@@ -60,7 +60,10 @@ body,
 }
 
 .ocr-explanation-context {
-  background: color-mix(in oklab, var(--primary) 7%, transparent);
+  background: light-dark(
+    color-mix(in oklab, #d2e7d4 25%, transparent),
+    color-mix(in oklab, var(--primary) 7%, transparent)
+  );
 }
 
 .ocr-context-quote {
