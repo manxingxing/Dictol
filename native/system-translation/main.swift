@@ -16,6 +16,18 @@ private struct TranslationOutput: Encodable {
     let error: String?
 }
 
+private let languagePackUnavailable = TranslationOutput(
+    text: nil,
+    detectedSourceLanguage: nil,
+    error: "系统翻译的语言包尚未就绪，请在「设置 → 翻译 → 管理语言」中检查。"
+)
+
+private let unsupportedLanguagePair = TranslationOutput(
+    text: nil,
+    detectedSourceLanguage: nil,
+    error: "系统翻译不支持当前语言对。"
+)
+
 private struct TranslationView: View {
     let text: String
     let source: Locale.Language
@@ -115,30 +127,9 @@ private struct Program {
 
             let sourceLanguage = Locale.Language(identifier: resolvedSource)
             let targetLanguage = Locale.Language(identifier: input.targetLanguage)
-            let availability = await LanguageAvailability().status(
-                from: sourceLanguage,
-                to: targetLanguage
-            )
-
-            switch availability {
-            case .unsupported:
-                write(.init(text: nil, detectedSourceLanguage: nil, error: "系统翻译不支持当前语言对。"))
-                return
-            case .supported:
-                write(.init(
-                    text: nil,
-                    detectedSourceLanguage: nil,
-                    error: "系统翻译尚未下载对应语言包，请在「设置 → 翻译 → 管理语言」中下载。"
-                ))
-                return
-            case .installed:
-                break
-            @unknown default:
-                write(.init(text: nil, detectedSourceLanguage: nil, error: "系统翻译不支持当前语言对。"))
-                return
-            }
 
             if #available(macOS 26.0, *) {
+                // The session determines whether it can translate without requesting downloads.
                 let session = TranslationSession(installedSource: sourceLanguage, target: targetLanguage)
                 do {
                     let response = try await session.translate(input.text)
@@ -147,6 +138,12 @@ private struct Program {
                         detectedSourceLanguage: response.sourceLanguage.languageCode?.identifier,
                         error: nil
                     ))
+                } catch TranslationError.notInstalled {
+                    write(languagePackUnavailable)
+                } catch TranslationError.unsupportedSourceLanguage,
+                        TranslationError.unsupportedTargetLanguage,
+                        TranslationError.unsupportedLanguagePairing {
+                    write(unsupportedLanguagePair)
                 } catch {
                     write(.init(
                         text: nil,
@@ -157,7 +154,28 @@ private struct Program {
                 return
             }
 
-            // macOS 15.x: .installed precheck passed; .translationTask is the only supported API on macOS 15.
+            // On macOS 15, SwiftUI sessions can prompt for downloads. Confirm readiness before opening one.
+            let availability = LanguageAvailability()
+            var status = await availability.status(from: sourceLanguage, to: targetLanguage)
+            if status == .supported {
+                // Give the system a moment to finish making the language assets available.
+                try await Task.sleep(for: .milliseconds(300))
+                status = await availability.status(from: sourceLanguage, to: targetLanguage)
+            }
+            switch status {
+            case .installed:
+                break
+            case .supported:
+                write(languagePackUnavailable)
+                return
+            case .unsupported:
+                write(unsupportedLanguagePair)
+                return
+            @unknown default:
+                write(unsupportedLanguagePair)
+                return
+            }
+
             await MainActor.run {
                 let app = NSApplication.shared
                 app.setActivationPolicy(.accessory)
