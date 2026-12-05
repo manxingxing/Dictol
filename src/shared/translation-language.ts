@@ -6,6 +6,9 @@ const HIGH_CONFIDENCE_MARGIN = 0.15
 const PRIMARY_BOOST = 0.15
 const SECONDARY_BOOST = 0.12
 const ENGLISH_FALLBACK_BOOST = 0.08
+const UNRELIABLE_PRIMARY_BOOST = 0.25
+const UNRELIABLE_SECONDARY_BOOST = 0.2
+const UNRELIABLE_ENGLISH_FALLBACK_BOOST = 0.15
 const LATIN_TRANSLATION_LANGUAGES = new Set<TranslationLanguage>(['en', 'fr', 'de'])
 
 const URL_OR_EMAIL_PATTERN = /\b(?:https?:\/\/\S+|www\.\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,})\b/giu
@@ -85,13 +88,17 @@ export function detectLanguage(
 
   if (entries.length > 0) {
     const [primary, secondary] = preferences
+    const reliable = result.isReliable()
+    const primaryBoost = reliable ? PRIMARY_BOOST : UNRELIABLE_PRIMARY_BOOST
+    const secondaryBoost = reliable ? SECONDARY_BOOST : UNRELIABLE_SECONDARY_BOOST
+    const englishBoost = reliable ? ENGLISH_FALLBACK_BOOST : UNRELIABLE_ENGLISH_FALLBACK_BOOST
     let bestLanguage = entries[0][0]
     let bestScore = -Infinity
     for (const [language, rawScore] of entries) {
       let score = rawScore
-      if (language === primary) score += PRIMARY_BOOST
-      else if (language === secondary) score += SECONDARY_BOOST
-      else if (language === 'en') score += ENGLISH_FALLBACK_BOOST
+      if (language === primary) score += primaryBoost
+      else if (language === secondary) score += secondaryBoost
+      else if (language === 'en') score += englishBoost
       if (score > bestScore) {
         bestScore = score
         bestLanguage = language

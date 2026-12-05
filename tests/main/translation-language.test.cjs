@@ -60,9 +60,12 @@ test('detectLanguage & resolveTargetLanguage: zh/en preference fallback and mixe
   assert.equal(detectLanguage('annotation', ['zh', 'en']), 'en')
   assert.equal(detectLanguage('do', ['zh', 'en']), 'en')
   assert.equal(detectLanguage('Gift', ['zh', 'en']), 'en')
+  assert.equal(detectLanguage('Tapping', ['zh', 'en']), 'en')
+  assert.equal(detectLanguage('tapping', ['zh', 'en']), 'en')
   assert.equal(resolveTargetLanguage('annotation', 'zh', 'en'), 'zh')
   assert.equal(resolveTargetLanguage('do', 'zh', 'en'), 'zh')
   assert.equal(resolveTargetLanguage('Gift', 'zh', 'en'), 'zh')
+  assert.equal(resolveTargetLanguage('Tapping', 'zh', 'en'), 'zh')
 
   // Chinese & Chinese-dominant mixed text route to secondary language (en)
   assert.equal(detectLanguage('今天天气很好', ['zh', 'en']), 'zh')
