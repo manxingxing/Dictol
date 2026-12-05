@@ -88,6 +88,24 @@ test('detectLanguage & resolveTargetLanguage: zh/en preference fallback and mixe
   assert.equal(resolveTargetLanguage('123456', 'zh', 'en'), 'zh')
 })
 
+test('single Latin words use the supported Latin languages and sentences keep the full detector', async () => {
+  const built = await languageBundle
+  const { detectLanguage, resolveTargetLanguage } = loadBundle(
+    built.outputFiles[0].text,
+    path.join(root, 'src/shared/translation-language.ts')
+  )
+
+  assert.equal(detectLanguage('barcodes', ['zh', 'en']), 'en')
+  assert.equal(detectLanguage('“barcodes!”', ['zh', 'en']), 'en')
+  assert.equal(detectLanguage('barcode', ['zh', 'en']), 'en')
+  assert.equal(resolveTargetLanguage('barcodes', 'en', 'zh'), 'zh')
+  assert.equal(detectLanguage('développement', ['zh', 'en']), 'fr')
+  assert.equal(detectLanguage('Geschwindigkeit', ['zh', 'en']), 'de')
+
+  assert.equal(detectLanguage('Hola, ¿cómo estás hoy?', ['en', 'zh']), 'es')
+  assert.equal(detectLanguage('Привет, как дела?', ['en', 'zh']), 'ru')
+})
+
 test('detectLanguage & resolveTargetLanguage: zh/de, en/zh, ja/en and non-6 languages', async () => {
   const built = await languageBundle
   const { detectLanguage, resolveTargetLanguage } = loadBundle(

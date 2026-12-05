@@ -18,7 +18,10 @@ const HANGUL_PATTERN = /\p{Script=Hangul}/gu
 const HAN_PATTERN = /\p{Script=Han}/gu
 const LATIN_WORD_PATTERN = /(?:\p{Script=Latin}\p{M}*)+/gu
 const SINGLE_LATIN_WORD_PATTERN =
-  /^(?:\p{Script=Latin}\p{M}*)+(?:[-'’](?:\p{Script=Latin}\p{M}*)+)*$/u
+  /^[\s\p{P}]*(?:\p{Script=Latin}\p{M}*)+(?:[-'’](?:\p{Script=Latin}\p{M}*)+)*[\s\p{P}]*$/u
+
+const latinWordDetector = eld.newInstance()
+latinWordDetector.setLanguageSubset([...LATIN_TRANSLATION_LANGUAGES])
 
 export function defaultSecondaryTargetLanguage(
   targetLanguage: TranslationLanguage
@@ -33,9 +36,8 @@ export function normalizeLanguageCode(code: string | null | undefined): string |
 }
 
 /**
- * Detect the source language as an ISO 639-1 code using the full `eld` model without forcing
- * non-configured languages into a small subset. Only CJK/mixed-script dominance and low-confidence
- * or small-margin short words apply user preference weights.
+ * Detect the source language as an ISO 639-1 code. Standalone Latin words use the app's Latin
+ * translation languages. Other text uses ELD's full language set.
  */
 export function detectLanguage(
   text: string,
@@ -60,7 +62,9 @@ export function detectLanguage(
     return 'zh'
   }
 
-  const result = eld.detect(cleaned)
+  const isSingleLatinWord = SINGLE_LATIN_WORD_PATTERN.test(cleaned)
+  const detector = isSingleLatinWord ? latinWordDetector : eld
+  const result = detector.detect(cleaned)
   const entries = Object.entries(result.getScores())
     .map(([language, score]) => [normalizeLanguageCode(language) ?? language, score] as const)
     .sort((a, b) => b[1] - a[1])
@@ -75,7 +79,6 @@ export function detectLanguage(
   }
 
   const preferredLatin = preferences.find((language) => LATIN_TRANSLATION_LANGUAGES.has(language))
-  const isSingleLatinWord = SINGLE_LATIN_WORD_PATTERN.test(cleaned)
   const scoreKeys = new Set(entries.map(([language]) => language))
 
   if (isSingleLatinWord && !result.isReliable()) {
