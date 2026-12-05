@@ -520,7 +520,7 @@ static BOOL append_inline_text(AXUIElementRef element, AXUIElementRef target, NS
         [parts addObject:@"\n"];
         return YES;
     }
-    BOOL container = [role isEqualToString:@"AXLink"] ||
+    BOOL container = [role isEqualToString:@"AXLink"] || [role isEqualToString:@"AXHeading"] ||
         ([role isEqualToString:@"AXGroup"] &&
          (depth == 0 || [string_attribute(element, kAXSubroleAttribute) hasSuffix:@"StyleGroup"]));
     if (!container) {

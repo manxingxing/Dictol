@@ -268,15 +268,17 @@ int main(void) { @autoreleasepool {
               @"normalization preserves line breaks inside the actual selection");
 
     // The selection begins in one inline node and ends in its sibling.
-    block_role = kAXGroupRole;
     node_range = CFRangeMake(0, word.location);
     NSRange phrase = [heading rangeOfString:@"text boundary"];
     selected = CFRangeMake(phrase.location, phrase.length);
-    result = selection_context(element, &blocked);
-    NSCAssert([result[@"text"] isEqualToString:heading_context] &&
-              [result[@"start"] unsignedIntegerValue] == phrase.location &&
-              [result[@"end"] unsignedIntegerValue] == NSMaxRange(phrase),
-              @"marker prefix maps the complete selection across adjacent inline nodes");
+    for (NSString *role in @[@"AXHeading", (__bridge NSString *)kAXGroupRole]) {
+        block_role = (__bridge CFStringRef)role;
+        result = selection_context(element, &blocked);
+        NSCAssert([result[@"text"] isEqualToString:heading_context] &&
+                  [result[@"start"] unsignedIntegerValue] == phrase.location &&
+                  [result[@"end"] unsignedIntegerValue] == NSMaxRange(phrase),
+                  @"marker prefix maps the complete selection across adjacent inline nodes in %@", role);
+    }
 
     marker_node_supported = NO;
     selected = CFRangeMake(word.location, word.length);
