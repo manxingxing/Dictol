@@ -3,13 +3,17 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { release } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { TranslationLanguage, TranslationRequest } from '../../shared/translation'
 import { detectLanguage } from '../../shared/translation-language'
+
+const LANGUAGE_PACK_RETRY_DELAYS_MS = [500, 1_000]
 
 type SystemTranslationResult = {
   text?: string
   detectedSourceLanguage?: string
   error?: string
+  errorCode?: 'language-pack-unavailable'
 }
 
 function helperPath(): string {
@@ -47,7 +51,28 @@ export async function translateWithSystem(
     throw new Error('源语言和目标语言相同，无需翻译。')
   }
 
-  return await new Promise((resolve, reject) => {
+  let result = await requestSystemTranslation(request, resolvedSource, signal)
+  for (const delayMs of LANGUAGE_PACK_RETRY_DELAYS_MS) {
+    if (result.errorCode !== 'language-pack-unavailable') break
+    await delay(delayMs, undefined, { signal })
+    result = await requestSystemTranslation(request, resolvedSource, signal)
+  }
+
+  if (result.error) throw new Error(result.error)
+  if (!result.text?.trim()) throw new Error('系统翻译没有返回译文。')
+  return {
+    text: result.text,
+    detectedSourceLanguage: result.detectedSourceLanguage ?? resolvedSource
+  }
+}
+
+function requestSystemTranslation(
+  request: TranslationRequest,
+  resolvedSource: string,
+  signal: AbortSignal
+): Promise<SystemTranslationResult> {
+  signal.throwIfAborted()
+  return new Promise((resolve, reject) => {
     const child = spawn(helperPath(), [], { stdio: ['pipe', 'pipe', 'pipe'], signal })
     let output = ''
     let diagnostic = ''
@@ -62,15 +87,9 @@ export async function translateWithSystem(
     child.stdin.on('error', reject)
     child.on('error', reject)
     child.on('close', (code) => {
-      if (signal.aborted) return
       try {
-        const result = JSON.parse(output) as SystemTranslationResult
-        if (result.error) throw new Error(result.error)
-        if (!result.text?.trim()) throw new Error('系统翻译没有返回译文。')
-        resolve({
-          text: result.text,
-          detectedSourceLanguage: result.detectedSourceLanguage ?? resolvedSource
-        })
+        signal.throwIfAborted()
+        resolve(JSON.parse(output) as SystemTranslationResult)
       } catch (error) {
         reject(
           error instanceof SyntaxError
