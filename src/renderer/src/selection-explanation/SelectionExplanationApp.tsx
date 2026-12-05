@@ -47,6 +47,7 @@ export function SelectionExplanationApp(): React.JSX.Element {
   return (
     <div
       className={`selection-explanation-window${window.dictolSelectionExplanation.nativeRoundedWindow ? ' native-rounded-window' : ''}`}
+      data-mode={payload.mode}
     >
       {payload.mode === 'ocr-ai' ? (
         <OcrAiExplanation payload={payload} />

@@ -40,3 +40,58 @@ body,
 :root[data-chrome-material] .selection-explanation-window > header {
   background: transparent;
 }
+
+.selection-explanation-window[data-mode='ocr-ai'] {
+  --context-window-background: light-dark(var(--neutral-light-sidebar-background), #232323);
+  background: var(--context-window-background);
+}
+
+:root[data-chrome-material] .selection-explanation-window[data-mode='ocr-ai'] {
+  background: color-mix(
+    in srgb,
+    var(--context-window-background) var(--window-chrome-opacity),
+    transparent
+  );
+}
+
+.selection-explanation-window[data-mode='ocr-ai'] > header {
+  padding-inline: 18px;
+  background: transparent;
+}
+
+.ocr-explanation-context {
+  background: color-mix(in oklab, var(--primary) 7%, transparent);
+}
+
+.ocr-context-quote {
+  border-inline-start: 2px solid var(--primary);
+  padding-inline-start: 10px;
+}
+
+.ocr-context-highlight {
+  background: transparent;
+  color: var(--primary);
+  font-weight: 700;
+}
+
+@keyframes ocr-skeleton-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.ocr-explanation-skeleton {
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
+  animation: ocr-skeleton-pulse 1.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ocr-explanation-skeleton {
+    animation: none;
+  }
+}

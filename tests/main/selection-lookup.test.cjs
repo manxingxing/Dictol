@@ -145,3 +145,102 @@ test('contextual lookup shows the star once it has a word', async () => {
     assert.match(render('example', state), /aria-label="加入默认生词本"/)
   }
 })
+
+test('splitSentenceWithTargetWord highlights CJK, English boundaries, phrases, and symbols', async () => {
+  const { splitSentenceWithTargetWord } = await load(
+    'src/renderer/src/selection-explanation/context-highlight.ts',
+    { tsconfig: path.join(root, 'tsconfig.web.json') }
+  )
+
+  assert.deepEqual(splitSentenceWithTargetWord('剪贴板、截图与录屏，一个工具就够了。', '够'), [
+    { text: '剪贴板、截图与录屏，一个工具就', highlighted: false },
+    { text: '够', highlighted: true },
+    { text: '了。', highlighted: false }
+  ])
+
+  assert.deepEqual(splitSentenceWithTargetWord('This is as fast as a blast.', 'as'), [
+    { text: 'This is ', highlighted: false },
+    { text: 'as', highlighted: true },
+    { text: ' fast ', highlighted: false },
+    { text: 'as', highlighted: true },
+    { text: ' a blast.', highlighted: false }
+  ])
+
+  assert.deepEqual(splitSentenceWithTargetWord('Emergent properties are emergent.', 'emergent'), [
+    { text: 'Emergent', highlighted: true },
+    { text: ' properties are ', highlighted: false },
+    { text: 'emergent', highlighted: true },
+    { text: '.', highlighted: false }
+  ])
+
+  assert.deepEqual(splitSentenceWithTargetWord('You can look up C++ terms.', 'look up'), [
+    { text: 'You can ', highlighted: false },
+    { text: 'look up', highlighted: true },
+    { text: ' C++ terms.', highlighted: false }
+  ])
+
+  assert.deepEqual(splitSentenceWithTargetWord('Written in C++ today.', 'C++'), [
+    { text: 'Written in ', highlighted: false },
+    { text: 'C++', highlighted: true },
+    { text: ' today.', highlighted: false }
+  ])
+
+  assert.deepEqual(splitSentenceWithTargetWord('No matching term here.', 'absent'), [
+    { text: 'No matching term here.', highlighted: false }
+  ])
+})
+
+test('context lookup renders separate word and sentence audio controls and loading skeletons', async () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const { OcrAiExplanation } = await load(
+    'src/renderer/src/selection-explanation/OcrAiExplanation.tsx',
+    { tsconfig: path.join(root, 'tsconfig.web.json') }
+  )
+
+  const loadingHtml = renderToStaticMarkup(
+    React.createElement(OcrAiExplanation, {
+      payload: {
+        mode: 'ocr-ai',
+        requestId: 1,
+        word: '够',
+        ocrSentence: '剪贴板、截图与录屏，一个工具就够了。',
+        state: 'loading'
+      }
+    })
+  )
+
+  assert.match(loadingHtml, /<h2\b[^>]*>原句语境<\/h2>/)
+  assert.match(loadingHtml, /<blockquote class="ocr-context-quote/)
+  assert.match(loadingHtml, /aria-label="朗读原句"/)
+  assert.match(loadingHtml, /<span>朗读<\/span>/)
+  assert.match(loadingHtml, /<mark class="ocr-context-highlight">够<\/mark>/)
+  assert.match(loadingHtml, /ocr-explanation-skeleton/)
+  assert.match(loadingHtml, /正在解析…/)
+
+  const contentHtml = renderToStaticMarkup(
+    React.createElement(OcrAiExplanation, {
+      payload: {
+        mode: 'ocr-ai',
+        requestId: 1,
+        word: '够',
+        ocrSentence: '剪贴板、截图与录屏，一个工具就够了。',
+        state: 'content',
+        ocrExplanation: {
+          phonetic: '/koʊ/',
+          wordMeaning: '足够、满足需要',
+          usage: '形容词，常与“就”搭配，表示达到所需程度即可',
+          sentenceMeaning: '剪贴板、截图和录屏功能，只需一个工具就能全部满足。'
+        }
+      }
+    })
+  )
+
+  assert.match(contentHtml, /<mark class="ocr-context-highlight">够<\/mark>/)
+  assert.match(contentHtml, /aria-label="发音".*?<\/header>/s)
+  assert.match(contentHtml, /<\/header>.*?aria-label="朗读原句"/s)
+  assert.match(contentHtml, />用法<\/span>/)
+  assert.match(contentHtml, /足够、满足需要/)
+  assert.match(contentHtml, /剪贴板、截图和录屏功能，只需一个工具就能全部满足。/)
+  assert.doesNotMatch(contentHtml, /ocr-explanation-skeleton/)
+})
