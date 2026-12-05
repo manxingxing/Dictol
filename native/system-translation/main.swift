@@ -85,6 +85,23 @@ private final class TranslationApplication: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { @MainActor in
+            // On macOS 15, SwiftUI sessions can prompt for downloads. Confirm readiness before opening one.
+            let status = await LanguageAvailability().status(from: source, to: target)
+            switch status {
+            case .installed:
+                startTranslationWindow()
+            case .supported:
+                finish(languagePackUnavailable)
+            case .unsupported:
+                finish(unsupportedLanguagePair)
+            @unknown default:
+                finish(unsupportedLanguagePair)
+            }
+        }
+    }
+
+    private func startTranslationWindow() {
         let window = NSWindow(
             contentRect: NSRect(x: -2000, y: -2000, width: 100, height: 100),
             styleMask: [.borderless],
@@ -112,9 +129,39 @@ private func write(_ result: TranslationOutput) {
     FileHandle.standardOutput.write(data)
 }
 
+@available(macOS 26.0, *)
+private func translateInstalled(
+    text: String,
+    source: Locale.Language,
+    target: Locale.Language
+) async {
+    // The session determines whether it can translate without requesting downloads.
+    let session = TranslationSession(installedSource: source, target: target)
+    do {
+        let response = try await session.translate(text)
+        write(.init(
+            text: response.targetText,
+            detectedSourceLanguage: response.sourceLanguage.languageCode?.identifier,
+            error: nil
+        ))
+    } catch TranslationError.notInstalled {
+        write(languagePackUnavailable)
+    } catch TranslationError.unsupportedSourceLanguage,
+            TranslationError.unsupportedTargetLanguage,
+            TranslationError.unsupportedLanguagePairing {
+        write(unsupportedLanguagePair)
+    } catch {
+        write(.init(
+            text: nil,
+            detectedSourceLanguage: nil,
+            error: error.localizedDescription
+        ))
+    }
+}
+
 @main
 private struct Program {
-    static func main() async {
+    static func main() {
         do {
             let data = FileHandle.standardInput.readDataToEndOfFile()
             let input = try JSONDecoder().decode(TranslationInput.self, from: data)
@@ -131,48 +178,20 @@ private struct Program {
             let targetLanguage = Locale.Language(identifier: input.targetLanguage)
 
             if #available(macOS 26.0, *) {
-                // The session determines whether it can translate without requesting downloads.
-                let session = TranslationSession(installedSource: sourceLanguage, target: targetLanguage)
-                do {
-                    let response = try await session.translate(input.text)
-                    write(.init(
-                        text: response.targetText,
-                        detectedSourceLanguage: response.sourceLanguage.languageCode?.identifier,
-                        error: nil
-                    ))
-                } catch TranslationError.notInstalled {
-                    write(languagePackUnavailable)
-                } catch TranslationError.unsupportedSourceLanguage,
-                        TranslationError.unsupportedTargetLanguage,
-                        TranslationError.unsupportedLanguagePairing {
-                    write(unsupportedLanguagePair)
-                } catch {
-                    write(.init(
-                        text: nil,
-                        detectedSourceLanguage: nil,
-                        error: error.localizedDescription
-                    ))
+                Task {
+                    await translateInstalled(
+                        text: input.text,
+                        source: sourceLanguage,
+                        target: targetLanguage
+                    )
+                    exit(0)
                 }
-                return
+                dispatchMain()
             }
 
-            // On macOS 15, SwiftUI sessions can prompt for downloads. Confirm readiness before opening one.
-            let status = await LanguageAvailability().status(from: sourceLanguage, to: targetLanguage)
-            switch status {
-            case .installed:
-                break
-            case .supported:
-                write(languagePackUnavailable)
-                return
-            case .unsupported:
-                write(unsupportedLanguagePair)
-                return
-            @unknown default:
-                write(unsupportedLanguagePair)
-                return
-            }
-
-            await MainActor.run {
+            // Run NSApplication directly on the main thread (outside MainActor/dispatch_main_queue)
+            // so SwiftUI .translationTask continuations can resume on MainActor without deadlocking.
+            MainActor.assumeIsolated {
                 let app = NSApplication.shared
                 app.setActivationPolicy(.accessory)
                 let delegate = TranslationApplication(
@@ -181,7 +200,9 @@ private struct Program {
                     target: targetLanguage
                 )
                 app.delegate = delegate
-                app.run()
+                withExtendedLifetime(delegate) {
+                    app.run()
+                }
             }
         } catch {
             write(.init(text: nil, detectedSourceLanguage: nil, error: "系统翻译请求无效。"))
