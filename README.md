@@ -62,7 +62,7 @@
     <th align="center">划词工具栏</th>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/context-aware-lookup.gif" width="260" alt="结合上下文进行语境查词" /></td>
+    <td align="center"><img src="docs/screenshots/context-aware-lookup.png" width="260" alt="结合上下文进行语境查词" /></td>
     <td align="center"><img src="docs/screenshots/capture-translation.gif" width="260" alt="框选屏幕区域并翻译识别出的文字" /></td>
     <td align="center"><img src="docs/screenshots/selection-toolbar-with-ai.gif" width="260" alt="跨应用划词工具栏演示" /></td>
   </tr>
@@ -72,9 +72,15 @@
     <th align="center">自定义词典样式</th>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/selection-translation.gif" width="260" alt="选中文本后进行划词翻译" /></td>
+    <td align="center"><img src="docs/screenshots/selection-translation.png" width="260" alt="选中文本后进行划词翻译" /></td>
     <td align="center"><img src="docs/screenshots/notes.png" width="260" alt="在词条侧栏记录笔记和摘抄" /></td>
     <td align="center"><img src="docs/screenshots/custom-css-editor.png" width="260" alt="编辑词典自定义 CSS" /></td>
+  </tr>
+  <tr>
+    <th align="center">Web 词典服务</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/dict-web-service.png" width="260" alt="通过局域网 Web 服务共享词典" /></td>
   </tr>
 </table>
 
