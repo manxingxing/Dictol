@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <pthread.h>
 #include "selection_panel.h"
@@ -42,6 +43,7 @@ static const NSWindowCollectionBehavior kSelectionPanelCollectionBehavior =
     NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorFullScreenAuxiliary |
     NSWindowCollectionBehaviorIgnoresCycle;
 static char kDictolConfiguredElectronPanelKey;
+static char kDictolLiquidGlassViewKey;
 typedef void (*CollectionBehaviorSetter)(id, SEL, NSWindowCollectionBehavior);
 static CollectionBehaviorSetter electronPanelCollectionBehaviorSetter;
 static CollectionBehaviorSetter windowCollectionBehaviorSetter;
@@ -76,6 +78,98 @@ static NSView *content_view_from_handle(void *viewPointer) {
   // Electron passes a live NSView*. Check its class before reading .window.
   id object = (__bridge id)viewPointer;
   return [object isKindOfClass:NSView.class] ? object : nil;
+}
+
+bool dictol_is_liquid_glass_supported(void) {
+  @autoreleasepool {
+#if defined(__MAC_26_0)
+    if (@available(macOS 26.0, *)) {
+      return NSClassFromString(@"NSGlassEffectView") != nil;
+    }
+#endif
+    return false;
+  }
+}
+
+static void detach_liquid_glass_from_content_view(NSView *content) {
+  if (!content) return;
+  NSView *existing = objc_getAssociatedObject(content, &kDictolLiquidGlassViewKey);
+  if (existing) {
+    [existing removeFromSuperview];
+    objc_setAssociatedObject(content, &kDictolLiquidGlassViewKey, nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (content.layer) {
+      content.layer.cornerRadius = 0;
+      content.layer.masksToBounds = NO;
+    }
+  }
+}
+
+static DictolPanelStatus attach_liquid_glass_to_content_view(NSView *content,
+                                                             const DictolGlassConfig *config,
+                                                             bool *attached) {
+  if (!content || !config || !attached) return kPanelInvalidTarget;
+  NSWindow *window = content.window;
+  if (!window || window.contentView != content) return kPanelInvalidTarget;
+  *attached = false;
+
+#if defined(__MAC_26_0)
+  if (@available(macOS 26.0, *)) {
+    if (NSClassFromString(@"NSGlassEffectView") == nil) return kPanelOK;
+
+    window.opaque = NO;
+    window.backgroundColor = NSColor.clearColor;
+
+    NSGlassEffectView *glassView = objc_getAssociatedObject(content, &kDictolLiquidGlassViewKey);
+    if (!glassView) {
+      glassView = [[NSGlassEffectView alloc] initWithFrame:content.bounds];
+      glassView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+      [content addSubview:glassView positioned:NSWindowBelow relativeTo:nil];
+      objc_setAssociatedObject(content, &kDictolLiquidGlassViewKey, glassView,
+                               OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if (glassView.superview != content || content.subviews.firstObject != glassView) {
+      [glassView removeFromSuperview];
+      [content addSubview:glassView positioned:NSWindowBelow relativeTo:nil];
+    }
+
+    glassView.frame = content.bounds;
+    glassView.cornerRadius = (CGFloat)config->cornerRadius;
+    glassView.style = (config->style == kGlassStyleClear) ? NSGlassEffectViewStyleClear
+                                                          : NSGlassEffectViewStyleRegular;
+    glassView.tintColor = config->hasTintColor
+                              ? [NSColor colorWithSRGBRed:(CGFloat)config->tintRed
+                                                    green:(CGFloat)config->tintGreen
+                                                     blue:(CGFloat)config->tintBlue
+                                                    alpha:(CGFloat)config->tintAlpha]
+                              : nil;
+    if (config->clipContent) {
+      content.wantsLayer = YES;
+      content.layer.cornerRadius = (CGFloat)config->cornerRadius;
+      content.layer.cornerCurve = kCACornerCurveContinuous;
+      content.layer.masksToBounds = YES;
+    } else if (content.layer) {
+      content.layer.cornerRadius = 0;
+      content.layer.masksToBounds = NO;
+    }
+#if defined(__MAC_27_0)
+    if (@available(macOS 27.0, *)) {
+      glassView.effectIsInteractive = config->interactive ? YES : NO;
+    }
+#endif
+    *attached = true;
+    return kPanelOK;
+  }
+#endif
+  return kPanelOK;
+}
+
+DictolPanelStatus dictol_attach_liquid_glass(void *viewPointer, const DictolGlassConfig *config,
+                                             bool *attached) {
+  @autoreleasepool {
+    if (!pthread_main_np()) return kPanelWrongThread;
+    NSView *content = content_view_from_handle(viewPointer);
+    return attach_liquid_glass_to_content_view(content, config, attached);
+  }
 }
 
 DictolPanelStatus dictol_configure_electron_panel(void *viewPointer) {
@@ -211,6 +305,7 @@ DictolPanelStatus dictol_panel_destroy(int panelId) {
     panel.delegate = nil;
     [panel orderOut:nil];
     if (host && content) {
+      detach_liquid_glass_from_content_view(content);
       panel.contentView = [[NSView alloc] initWithFrame:content.frame];
       host.contentView = content;
       content.autoresizingMask = panel.originalContentAutoresizingMask;
@@ -223,6 +318,15 @@ DictolPanelStatus dictol_panel_destroy(int panelId) {
     hosts[panelId] = nil;
     hostContents[panelId] = nil;
     return kPanelOK;
+  }
+}
+
+DictolPanelStatus dictol_panel_attach_liquid_glass(int panelId, const DictolGlassConfig *config,
+                                                   bool *attached) {
+  @autoreleasepool {
+    if (!pthread_main_np()) return kPanelWrongThread;
+    if (!validPanelId(panelId) || !panels[panelId]) return kPanelInvalidTarget;
+    return attach_liquid_glass_to_content_view(panels[panelId].contentView, config, attached);
   }
 }
 

@@ -10,6 +10,7 @@ declare global {
   interface Window {
     dictolSelectionToolbar: {
       platform: string
+      glass: boolean
       onUpdate: (callback: (payload: SelectionToolbarPayload) => void) => () => void
       lookupInMain: () => void
       explain: () => void
@@ -82,6 +83,7 @@ export function SelectionToolbarApp(): React.JSX.Element {
   return (
     <div
       className="selection-toolbar-shell"
+      data-glass={window.dictolSelectionToolbar.glass ? 'true' : undefined}
       data-platform={window.dictolSelectionToolbar.platform}
       onPointerDown={notifyActivity}
       onPointerMove={notifyActivity}

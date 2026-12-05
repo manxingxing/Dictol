@@ -19,7 +19,12 @@ import {
 } from './selection-window-behavior'
 import { WebContentsViewManager } from './web-contents-view-manager'
 import { NativeSelectionPanel } from './native-selection-panel'
-import { configureElectronPanel } from '@dictol/macos-native'
+import {
+  attachLiquidGlass,
+  configureElectronPanel,
+  isLiquidGlassSupported,
+  type LiquidGlassOptions
+} from '@dictol/macos-native'
 
 export type SelectionSurfaceWindow = BrowserWindow | NativeSelectionPanel
 
@@ -27,6 +32,22 @@ const getMainWindowBackgroundColor = (
   useDarkColors: boolean,
   useNativeBackdrop: boolean
 ): string => (useNativeBackdrop ? '#00000000' : useDarkColors ? '#232323' : '#faf9f7')
+
+const SELECTION_TOOLBAR_GLASS_OPTIONS: LiquidGlassOptions = {
+  cornerRadius: 22,
+  style: 'regular',
+  interactive: true,
+  tintColor: null,
+  clipContent: false
+}
+
+const getSelectionPopupGlassOptions = (clipContent: boolean): LiquidGlassOptions => ({
+  cornerRadius: 18,
+  style: 'regular',
+  interactive: false,
+  tintColor: null,
+  clipContent
+})
 
 const ocrHighlightPage = `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html>
 <html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>
@@ -40,6 +61,8 @@ export class WindowManager {
     process.platform,
     process.getSystemVersion()
   )
+  private readonly selectionLiquidGlassEnabled =
+    process.platform === 'darwin' && isLiquidGlassSupported()
   mainWindow: BrowserWindow | undefined
   dictionaryView: WebContentsViewManager | undefined
   aggregateDictionaryView: WebContentsViewManager | undefined
@@ -137,10 +160,7 @@ export class WindowManager {
       })
     })
 
-    if (!this.observingNativeAppearance) {
-      nativeTheme.on('updated', this.updateNativeAppearance)
-      this.observingNativeAppearance = true
-    }
+    this.ensureNativeAppearanceObserver()
     this.mainWindow = mainWindow
     mainWindow.on('closed', () => {
       if (this.mainWindow === mainWindow) {
@@ -297,6 +317,10 @@ export class WindowManager {
       process.platform === 'darwin'
         ? new NativeSelectionPanel(window, 'toolbar', { resizable: false, movable: false })
         : window
+    if (surface instanceof NativeSelectionPanel && this.selectionLiquidGlassEnabled) {
+      surface.attachLiquidGlass(SELECTION_TOOLBAR_GLASS_OPTIONS)
+    }
+    this.ensureNativeAppearanceObserver()
     if (!(surface instanceof NativeSelectionPanel)) applySelectionWindowBehavior(surface)
     surface.on('closed', () => {
       if (this.selectionToolbarWindow === surface) this.selectionToolbarWindow = undefined
@@ -319,16 +343,24 @@ export class WindowManager {
       show: false,
       frame: false,
       ...(process.platform === 'darwin'
-        ? {
-            type: 'panel' as const,
-            transparent: true,
-            vibrancy: 'sidebar' as const,
-            visualEffectState: 'followWindow' as const
-          }
+        ? this.selectionLiquidGlassEnabled
+          ? {
+              type: 'panel' as const,
+              transparent: true
+            }
+          : {
+              type: 'panel' as const,
+              transparent: true,
+              vibrancy: 'sidebar' as const,
+              visualEffectState: 'followWindow' as const
+            }
         : this.chromeMaterial === 'mica'
           ? { backgroundMaterial: 'mica' as const }
           : {}),
-      backgroundColor: getMainWindowBackgroundColor(darkMode, this.chromeMaterial !== null),
+      backgroundColor: getMainWindowBackgroundColor(
+        darkMode,
+        this.selectionLiquidGlassEnabled || this.chromeMaterial !== null
+      ),
       resizable: true,
       minimizable: false,
       maximizable: false,
@@ -364,6 +396,10 @@ export class WindowManager {
         }
       }
     })
+    if (this.selectionLiquidGlassEnabled) {
+      attachLiquidGlass(window.getNativeWindowHandle(), getSelectionPopupGlassOptions(true))
+    }
+    this.ensureNativeAppearanceObserver()
     const surface: SelectionSurfaceWindow = window
     if (process.platform !== 'darwin') applySelectionWindowBehavior(window)
     const updateViewBounds = (): void => {
@@ -374,11 +410,12 @@ export class WindowManager {
         (this.selectionExplanationSwitcherVisible
           ? SELECTION_EXPLANATION_DICTIONARY_SWITCHER_HEIGHT + 1
           : 0)
+      const inset = this.selectionLiquidGlassEnabled ? 0 : 1
       view.setBounds({
-        x: 1,
+        x: inset,
         y: viewTop,
-        width: Math.max(0, width - 2),
-        height: Math.max(0, height - viewTop - 1)
+        width: Math.max(0, width - inset * 2),
+        height: Math.max(0, height - viewTop - inset)
       })
     }
     this.updateSelectionExplanationViewBounds = updateViewBounds
@@ -578,6 +615,7 @@ export class WindowManager {
     if (this.selectionTranslationWindow && !this.selectionTranslationWindow.isDestroyed()) {
       return this.selectionTranslationWindow
     }
+    const darkMode = nativeTheme.shouldUseDarkColors
     const window = new BrowserWindow({
       width: SELECTION_TRANSLATION_WIDTH,
       height: SELECTION_TRANSLATION_INITIAL_HEIGHT,
@@ -586,18 +624,23 @@ export class WindowManager {
       show: false,
       frame: false,
       ...(process.platform === 'darwin'
-        ? {
-            type: 'panel' as const,
-            transparent: true,
-            vibrancy: 'sidebar' as const,
-            visualEffectState: 'followWindow' as const
-          }
+        ? this.selectionLiquidGlassEnabled
+          ? {
+              type: 'panel' as const,
+              transparent: true
+            }
+          : {
+              type: 'panel' as const,
+              transparent: true,
+              vibrancy: 'sidebar' as const,
+              visualEffectState: 'followWindow' as const
+            }
         : this.chromeMaterial === 'mica'
           ? { backgroundMaterial: 'mica' as const }
           : {}),
       backgroundColor: getMainWindowBackgroundColor(
-        nativeTheme.shouldUseDarkColors,
-        this.chromeMaterial !== null
+        darkMode,
+        this.selectionLiquidGlassEnabled || this.chromeMaterial !== null
       ),
       resizable: false,
       minimizable: false,
@@ -615,8 +658,12 @@ export class WindowManager {
     })
     if (process.platform === 'darwin') {
       configureElectronPanel(window.getNativeWindowHandle())
+      if (this.selectionLiquidGlassEnabled) {
+        attachLiquidGlass(window.getNativeWindowHandle(), getSelectionPopupGlassOptions(false))
+      }
       window.setAlwaysOnTop(true, 'floating')
     } else applySelectionWindowBehavior(window)
+    this.ensureNativeAppearanceObserver()
     window.on('closed', () => {
       if (this.selectionTranslationWindow === window) this.selectionTranslationWindow = undefined
     })
@@ -856,6 +903,12 @@ export class WindowManager {
     })
   }
 
+  private ensureNativeAppearanceObserver(): void {
+    if (this.observingNativeAppearance) return
+    nativeTheme.on('updated', this.updateNativeAppearance)
+    this.observingNativeAppearance = true
+  }
+
   private readonly updateNativeAppearance = (): void => {
     const useDarkColors = nativeTheme.shouldUseDarkColors
     const window = this.mainWindow
@@ -875,7 +928,10 @@ export class WindowManager {
     const explanationWindow = this.selectionExplanationWindow
     if (explanationWindow && !explanationWindow.isDestroyed()) {
       explanationWindow.setBackgroundColor(
-        getMainWindowBackgroundColor(useDarkColors, this.chromeMaterial !== null)
+        getMainWindowBackgroundColor(
+          useDarkColors,
+          this.selectionLiquidGlassEnabled || this.chromeMaterial !== null
+        )
       )
     }
     if (this.selectionExplanationView && !this.selectionExplanationView.isDestroyed) {
@@ -884,7 +940,10 @@ export class WindowManager {
     const translationWindow = this.selectionTranslationWindow
     if (translationWindow && !translationWindow.isDestroyed()) {
       translationWindow.setBackgroundColor(
-        getMainWindowBackgroundColor(useDarkColors, this.chromeMaterial !== null)
+        getMainWindowBackgroundColor(
+          useDarkColors,
+          this.selectionLiquidGlassEnabled || this.chromeMaterial !== null
+        )
       )
     }
     const customCssEditorWindow = this.customCssEditorWindow

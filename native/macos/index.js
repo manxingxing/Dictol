@@ -12,6 +12,56 @@ function native() {
     path.join(__dirname, 'prebuilds', `darwin-${process.arch}`, 'macos.node')
   ))
 }
+function parseHexTintColor(tintColor) {
+  if (tintColor === undefined || tintColor === null) return [false, 0, 0, 0, 0]
+  if (typeof tintColor !== 'string') {
+    throw new TypeError('tintColor must be a #rrggbb or #rrggbbaa hex string')
+  }
+  const match = /^#([0-9a-f]{6}|[0-9a-f]{8})$/i.exec(tintColor)
+  if (!match) {
+    throw new TypeError('tintColor must be a #rrggbb or #rrggbbaa hex string')
+  }
+  const hex = match[1]
+  const r = Number.parseInt(hex.slice(0, 2), 16) / 255
+  const g = Number.parseInt(hex.slice(2, 4), 16) / 255
+  const b = Number.parseInt(hex.slice(4, 6), 16) / 255
+  const a = hex.length === 8 ? Number.parseInt(hex.slice(6, 8), 16) / 255 : 1
+  return [true, r, g, b, a]
+}
+function normalizeGlassOptions(options = {}) {
+  const {
+    cornerRadius = 16,
+    style = 'regular',
+    interactive = false,
+    tintColor = null,
+    clipContent = false
+  } = options
+  if (typeof cornerRadius !== 'number' || !Number.isFinite(cornerRadius) || cornerRadius < 0) {
+    throw new TypeError('cornerRadius must be a non-negative finite number')
+  }
+  if (style !== 'regular' && style !== 'clear') {
+    throw new TypeError("style must be 'regular' or 'clear'")
+  }
+  if (typeof interactive !== 'boolean') {
+    throw new TypeError('interactive must be a boolean')
+  }
+  if (typeof clipContent !== 'boolean') {
+    throw new TypeError('clipContent must be a boolean')
+  }
+  return [
+    cornerRadius,
+    style === 'clear' ? 1 : 0,
+    interactive,
+    clipContent,
+    ...parseHexTintColor(tintColor)
+  ]
+}
+module.exports.isLiquidGlassSupported = () =>
+  process.platform === 'darwin' && native().isLiquidGlassSupported()
+module.exports.attachLiquidGlass = (handle, options) =>
+  native().attachLiquidGlass(handle, ...normalizeGlassOptions(options))
+module.exports.attachSelectionPanelLiquidGlass = (panelId, options) =>
+  native().attachSelectionPanelLiquidGlass(panelId, ...normalizeGlassOptions(options))
 module.exports.configureElectronPanel = (handle) => {
   const addon = native()
   try {

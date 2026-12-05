@@ -73,15 +73,28 @@ static bool handle(napi_env env, napi_value value, void **output) {
   return *output != nullptr;
 }
 
-enum Operation { Configure, Create, Destroy, Show, Hide, Menu, State, Bounds, SetBounds };
+enum Operation {
+  Configure,
+  Create,
+  Destroy,
+  Show,
+  Hide,
+  Menu,
+  State,
+  Bounds,
+  SetBounds,
+  IsGlassSupported,
+  AttachGlass,
+  AttachPanelGlass
+};
 
 static void throw_panel_error(napi_env env, Operation op, DictolPanelStatus status) {
   switch (status) {
     case kPanelInvalidTarget:
-      if (op == Configure || op == Create) {
+      if (op == Configure || op == Create || op == AttachGlass) {
         napi_throw_error(env, "ERR_PANEL_INVALID_HOST", op == Configure
             ? "Expected the content view of an Electron panel"
-            : "Expected an Electron window content view for selection panel creation");
+            : "Expected an Electron window content view");
       } else {
         napi_throw_error(env, "ERR_PANEL_UNAVAILABLE", "No selection panel is available for this operation");
       }
@@ -107,8 +120,8 @@ static void throw_panel_error(napi_env env, Operation op, DictolPanelStatus stat
 }
 
 static napi_value invoke(napi_env env, napi_callback_info info) {
-  napi_value args[6], result;
-  size_t argc = 6;
+  napi_value args[10], result;
+  size_t argc = 10;
   void *data;
   napi_get_cb_info(env, info, &argc, args, nullptr, &data);
   auto op = static_cast<Operation>(reinterpret_cast<uintptr_t>(data));
@@ -116,21 +129,51 @@ static napi_value invoke(napi_env env, napi_callback_info info) {
     throw_panel_error(env, op, kPanelWrongThread);
     return nullptr;
   }
-  const size_t counts[] = {1, 5, 1, 2, 1, 2, 1, 1, 2};
+  const size_t counts[] = {1, 5, 1, 2, 1, 2, 1, 1, 2, 0, 10, 10};
   if (argc != counts[op]) {
     napi_throw_type_error(env, nullptr, "Invalid panel argument count");
     return nullptr;
   }
+  if (op == IsGlassSupported) {
+    napi_get_boolean(env, dictol_is_liquid_glass_supported(), &result);
+    return result;
+  }
   void *view = nullptr;
   bool flag = false, movable = false;
   double id = 0, values[4] = {};
-  if (op != Configure && (!number(env, args[0], &id) || id != kToolbarPanel)) {
+  DictolGlassConfig glassConfig = {};
+  if (op != Configure && op != AttachGlass && (!number(env, args[0], &id) || id != kToolbarPanel)) {
     napi_throw_type_error(env, nullptr, "Unknown selection panel id");
     return nullptr;
   }
-  if ((op == Configure || op == Create) && !handle(env, args[op == Configure ? 0 : 1], &view)) {
+  if ((op == Configure || op == Create || op == AttachGlass) &&
+      !handle(env, args[op == Create ? 1 : 0], &view)) {
     napi_throw_type_error(env, nullptr, "Expected a non-null macOS NSView handle buffer");
     return nullptr;
+  }
+  if (op == AttachGlass || op == AttachPanelGlass) {
+    double styleValue = 0;
+    if (!number(env, args[1], &glassConfig.cornerRadius) || glassConfig.cornerRadius < 0 ||
+        !number(env, args[2], &styleValue) ||
+        (styleValue != kGlassStyleRegular && styleValue != kGlassStyleClear) ||
+        !is_type(env, args[3], napi_boolean) ||
+        napi_get_value_bool(env, args[3], &glassConfig.interactive) != napi_ok ||
+        !is_type(env, args[4], napi_boolean) ||
+        napi_get_value_bool(env, args[4], &glassConfig.clipContent) != napi_ok ||
+        !is_type(env, args[5], napi_boolean) ||
+        napi_get_value_bool(env, args[5], &glassConfig.hasTintColor) != napi_ok ||
+        !number(env, args[6], &glassConfig.tintRed) ||
+        !number(env, args[7], &glassConfig.tintGreen) ||
+        !number(env, args[8], &glassConfig.tintBlue) ||
+        !number(env, args[9], &glassConfig.tintAlpha) ||
+        glassConfig.tintRed < 0 || glassConfig.tintRed > 1 ||
+        glassConfig.tintGreen < 0 || glassConfig.tintGreen > 1 ||
+        glassConfig.tintBlue < 0 || glassConfig.tintBlue > 1 ||
+        glassConfig.tintAlpha < 0 || glassConfig.tintAlpha > 1) {
+      napi_throw_type_error(env, nullptr, "Invalid liquid glass options");
+      return nullptr;
+    }
+    glassConfig.style = static_cast<DictolGlassStyle>(static_cast<int>(styleValue));
   }
   if (op == Show || op == Menu || op == Create) {
     size_t index = op == Create ? 2 : 1;
@@ -214,6 +257,22 @@ static napi_value invoke(napi_env env, napi_callback_info info) {
     }
     case SetBounds:
       status = dictol_panel_set_bounds(kToolbarPanel, values[0], values[1], values[2], values[3]); break;
+    case IsGlassSupported:
+      break;
+    case AttachGlass: {
+      bool attached = false;
+      status = dictol_attach_liquid_glass(view, &glassConfig, &attached);
+      if (status != kPanelOK) break;
+      napi_get_boolean(env, attached, &result);
+      return result;
+    }
+    case AttachPanelGlass: {
+      bool attached = false;
+      status = dictol_panel_attach_liquid_glass(kToolbarPanel, &glassConfig, &attached);
+      if (status != kPanelOK) break;
+      napi_get_boolean(env, attached, &result);
+      return result;
+    }
   }
   if (status != kPanelOK) {
     throw_panel_error(env, op, status);
@@ -226,8 +285,9 @@ static napi_value invoke(napi_env env, napi_callback_info info) {
 static napi_value initialize(napi_env env, napi_value exports) {
   const char *names[] = {"configureElectronPanel", "createSelectionPanel", "destroySelectionPanel",
     "showSelectionPanel", "hideSelectionPanel", "showSelectionPanelDisableMenu", "selectionPanelState",
-    "getSelectionPanelBounds", "setSelectionPanelBounds"};
-  for (uintptr_t index = 0; index < 9; index++) {
+    "getSelectionPanelBounds", "setSelectionPanelBounds", "isLiquidGlassSupported",
+    "attachLiquidGlass", "attachSelectionPanelLiquidGlass"};
+  for (uintptr_t index = 0; index < 12; index++) {
     napi_value function;
     napi_create_function(env, names[index], NAPI_AUTO_LENGTH, invoke,
                           reinterpret_cast<void *>(index), &function);

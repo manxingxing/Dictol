@@ -89,6 +89,8 @@ execFileSync(
     addonObject,
     '-framework',
     'AppKit',
+    '-framework',
+    'QuartzCore',
     '-o',
     output
   ],

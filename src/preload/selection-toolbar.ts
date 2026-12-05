@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { isMacosLiquidGlassVersion } from '../shared/window-chrome'
 
 import type { SelectionToolbarPayload } from '../shared/selection-toolbar'
 
@@ -16,6 +17,7 @@ contextBridge.exposeInMainWorld(
   'dictolSelectionToolbar',
   Object.freeze({
     platform: process.platform,
+    glass: isMacosLiquidGlassVersion(process.platform, process.getSystemVersion()),
     onUpdate: (callback: Subscriber): (() => void) => {
       subscribers.add(callback)
       if (latestPayload) callback(latestPayload)

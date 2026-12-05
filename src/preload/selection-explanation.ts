@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { createTtsPlayback } from './tts'
-import { getMainWindowChromeMaterial } from '../shared/window-chrome'
+import { getSelectionSurfaceChromeMaterial } from '../shared/window-chrome'
 
 import type { SelectionExplanationPayload } from '../shared/selection-explanation'
 
@@ -21,7 +21,7 @@ contextBridge.exposeInMainWorld(
   Object.freeze({
     tts: createTtsPlayback(),
     nativeRoundedWindow: process.platform === 'darwin',
-    chromeMaterial: getMainWindowChromeMaterial(process.platform, process.getSystemVersion()),
+    chromeMaterial: getSelectionSurfaceChromeMaterial(process.platform, process.getSystemVersion()),
     onUpdate: (callback: Subscriber): (() => void) => {
       subscribers.add(callback)
       if (latestPayload) callback(latestPayload)

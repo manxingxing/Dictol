@@ -41,12 +41,35 @@ body,
   background: transparent;
 }
 
+:root[data-chrome-material='glass'] {
+  --border: color-mix(in srgb, var(--foreground) 12%, transparent);
+  --dictionary-toolbar-background: transparent;
+}
+
+:root[data-chrome-material='glass'] .selection-explanation-window {
+  border: 0;
+  border-radius: 18px;
+  background: light-dark(rgb(255 255 255 / 48%), rgb(24 24 28 / 38%));
+}
+
+:root[data-chrome-material='glass'] .selection-explanation-window > header {
+  border-bottom-color: color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+
+:root[data-chrome-material='glass'] .ocr-explanation-context {
+  background: light-dark(
+    color-mix(in oklab, #d2e7d4 30%, rgb(255 255 255 / 35%)),
+    color-mix(in oklab, var(--primary) 10%, rgb(255 255 255 / 6%))
+  );
+}
+
 .selection-explanation-window[data-mode='ocr-ai'] {
   --context-window-background: light-dark(var(--neutral-light-sidebar-background), #232323);
   background: var(--context-window-background);
 }
 
-:root[data-chrome-material] .selection-explanation-window[data-mode='ocr-ai'] {
+:root[data-chrome-material]:not([data-chrome-material='glass'])
+  .selection-explanation-window[data-mode='ocr-ai'] {
   background: color-mix(
     in srgb,
     var(--context-window-background) var(--window-chrome-opacity),

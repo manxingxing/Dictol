@@ -20,6 +20,34 @@ body {
   padding: 8px;
 }
 
+.selection-toolbar-shell[data-glass='true'] {
+  padding: 0;
+}
+
+.selection-toolbar-shell[data-glass='true'] .selection-menu {
+  height: 100%;
+  align-items: center;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 22px;
+  background: rgb(255 255 255 / 45%);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.selection-toolbar-shell[data-glass='true'] .selection-action {
+  border-radius: 9999px;
+}
+
+.selection-toolbar-shell[data-glass='true'] .selection-action:hover,
+.selection-toolbar-shell[data-glass='true'] .selection-action:focus-visible {
+  background: rgb(0 0 0 / 7%);
+}
+
+.selection-toolbar-shell[data-glass='true'] .selection-action:active {
+  background: rgb(0 0 0 / 13%);
+}
+
 .selection-menu {
   display: flex;
   flex-direction: row;
@@ -136,5 +164,18 @@ body {
 
   .selection-action:active {
     background: rgb(255 255 255 / 17%);
+  }
+
+  .selection-toolbar-shell[data-glass='true'] .selection-menu {
+    background: rgb(24 24 28 / 36%);
+  }
+
+  .selection-toolbar-shell[data-glass='true'] .selection-action:hover,
+  .selection-toolbar-shell[data-glass='true'] .selection-action:focus-visible {
+    background: rgb(255 255 255 / 12%);
+  }
+
+  .selection-toolbar-shell[data-glass='true'] .selection-action:active {
+    background: rgb(255 255 255 / 18%);
   }
 }

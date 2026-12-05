@@ -7,6 +7,25 @@ export interface SelectionPanelBounds {
   height: number
 }
 
+export type LiquidGlassStyle = 'regular' | 'clear'
+
+export interface LiquidGlassOptions {
+  cornerRadius?: number
+  style?: LiquidGlassStyle
+  interactive?: boolean
+  tintColor?: string | null
+  clipContent?: boolean
+}
+
+export declare function isLiquidGlassSupported(): boolean
+export declare function attachLiquidGlass(
+  nativeWindowHandle: Buffer,
+  options?: LiquidGlassOptions
+): boolean
+export declare function attachSelectionPanelLiquidGlass(
+  panelId: number,
+  options?: LiquidGlassOptions
+): boolean
 export declare function configureElectronPanel(nativeWindowHandle: Buffer): void
 export declare function createSelectionPanel(
   panelId: number,

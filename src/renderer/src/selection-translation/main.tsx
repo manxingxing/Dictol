@@ -16,7 +16,7 @@ declare global {
   interface Window {
     dictolSelectionTranslation: {
       tts: TtsPlayback
-      chromeMaterial: 'vibrancy' | 'mica' | null
+      chromeMaterial: 'glass' | 'vibrancy' | 'mica' | null
       onUpdate: (callback: (payload: SelectionTranslationPayload) => void) => () => void
       getConfig: () => Promise<TranslationPublicConfig | null>
       start: (request: TranslationRequest) => Promise<string | null>

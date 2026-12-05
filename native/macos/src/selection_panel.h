@@ -29,12 +29,34 @@ typedef enum {
   kPanelScreenUnavailable = -5,
 } DictolPanelStatus;
 
+typedef enum {
+  kGlassStyleRegular = 0,
+  kGlassStyleClear = 1,
+} DictolGlassStyle;
+
+typedef struct {
+  double cornerRadius;
+  DictolGlassStyle style;
+  bool interactive;
+  bool clipContent;
+  bool hasTintColor;
+  double tintRed;
+  double tintGreen;
+  double tintBlue;
+  double tintAlpha;
+} DictolGlassConfig;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 // All panel operations must run on the AppKit main thread. Handles must point
 // to live Objective-C objects. Output parameters are written on success only.
+bool dictol_is_liquid_glass_supported(void);
+DictolPanelStatus dictol_attach_liquid_glass(void *view, const DictolGlassConfig *config,
+                                             bool *attached);
+DictolPanelStatus dictol_panel_attach_liquid_glass(int panelId, const DictolGlassConfig *config,
+                                                   bool *attached);
 DictolPanelStatus dictol_configure_electron_panel(void *view);
 DictolPanelStatus dictol_panel_create(int panelId, void *view, bool resizable, bool movable,
                                      DictolPanelNotify notify);

@@ -10,6 +10,22 @@ body,
   background: var(--window-chrome-background);
 }
 
+:root[data-chrome-material='glass'] {
+  --border: color-mix(in srgb, var(--foreground) 12%, transparent);
+  --input: color-mix(in srgb, var(--foreground) 16%, transparent);
+  --card: light-dark(rgb(255 255 255 / 58%), rgb(255 255 255 / 7%));
+}
+
+:root[data-chrome-material='glass'] .selection-translation-window {
+  overflow: hidden;
+  border-radius: 18px;
+  background: light-dark(rgb(255 255 255 / 48%), rgb(24 24 28 / 38%));
+}
+
+:root[data-chrome-material='glass'] .selection-translation-window select {
+  background: light-dark(rgb(255 255 255 / 72%), rgb(255 255 255 / 9%));
+}
+
 .selection-translation-results {
   scrollbar-width: none;
 }

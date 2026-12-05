@@ -495,7 +495,7 @@ function ProviderResult({
   }
 
   return (
-    <section className="overflow-hidden rounded-lg bg-card">
+    <section className="overflow-hidden rounded-lg border border-border bg-card">
       <header className="flex items-center justify-between gap-2 border-b border-border/50 px-1.5 py-0.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-xs font-medium">{provider.name}</span>

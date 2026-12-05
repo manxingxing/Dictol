@@ -6,6 +6,7 @@ import {
 } from 'electron'
 import { EventEmitter } from 'node:events'
 import {
+  attachSelectionPanelLiquidGlass,
   createSelectionPanel,
   destroySelectionPanel,
   getSelectionPanelBounds,
@@ -13,7 +14,8 @@ import {
   selectionPanelState,
   setSelectionPanelBounds,
   showSelectionPanel,
-  showSelectionPanelDisableMenu
+  showSelectionPanelDisableMenu,
+  type LiquidGlassOptions
 } from '@dictol/macos-native'
 
 export type SelectionPanelId = 'toolbar'
@@ -130,6 +132,10 @@ export class NativeSelectionPanel extends EventEmitter {
 
   showDisableSelectionMenu(enabled: boolean): boolean {
     return !this.isDestroyed() && showSelectionPanelDisableMenu(PANEL_IDS[this.panelId], enabled)
+  }
+
+  attachLiquidGlass(options?: LiquidGlassOptions): boolean {
+    return !this.isDestroyed() && attachSelectionPanelLiquidGlass(PANEL_IDS[this.panelId], options)
   }
 
   setOpacity(opacity: number): void {
